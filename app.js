@@ -28,6 +28,7 @@ try {
 } catch (e) { storageOk = false; }
 ["sessions", "followups", "log"].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; });
 if (!S.course || typeof S.course !== "object" || !S.course.mod) S.course = BLANK().course;
+if (S.setup && (S.setup.pn1 || S.setup.pn2)) { delete S.setup.pn1; delete S.setup.pn2; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 if (!Array.isArray(S.history)) {
   S.history = [];
   ["p1", "p2"].forEach(function (k) {
@@ -79,8 +80,8 @@ function nm(k) { return isMe(k) ? "me" : N(k); }
 /* Partner pronouns: skill text uses {sub} {obj} {pos} {poss} {refl} for the other partner. */
 var PRON = { he: { sub: "he", obj: "him", pos: "his", poss: "his", refl: "himself" }, she: { sub: "she", obj: "her", pos: "her", poss: "hers", refl: "herself" } };
 function pronKey(k) {
-  var v = S.setup["pn" + (k === "p1" ? 1 : 2)]; if (v) return v;
-  return DEFAULT_PRONOUNS[(S.setup[k] || "").trim().toLowerCase()] || "name";
+  var d = DEFAULT_PRONOUNS[(S.setup[k] || "").trim().toLowerCase()]; if (d) return d;
+  return S.setup["pn" + (k === "p1" ? 1 : 2)] || "name";
 }
 function T(str) {
   if (typeof str !== "string" || str.indexOf("{") < 0) return str;
@@ -1673,10 +1674,6 @@ function mergeP(inc) {
   var nScenes = 0;
   if (inc.scenes && typeof inc.scenes === "object") { P.scenes = inc.scenes; Object.keys(P.scenes).forEach(function (k) { nScenes += (P.scenes[k] || []).length; }); }
   if (inc.why && typeof inc.why === "object") P.why = inc.why;
-  if (inc.pronouns && typeof inc.pronouns === "object") ["p1", "p2"].forEach(function (k) {
-    var n = k === "p1" ? 1 : 2, v = inc.pronouns[k];
-    if (!S.setup["pn" + n] && (v === "he" || v === "she" || v === "name")) { S.setup["pn" + n] = v; S.setup.updatedAt = now(); save(); }
-  });
   var map = {}; P.ws.forEach(function (x) { map[x.id] = x; });
   (Array.isArray(inc.ws) ? inc.ws : []).forEach(function (x) {
     if (!x || !x.id) return;
