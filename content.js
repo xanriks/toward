@@ -1054,6 +1054,5 @@ var DBT_WORKSHEETS = [
       { id:"said2", label:"What I actually said, or will say", type:"area" } ] }
 ];
 
-/* Optional defaults for how the app refers to a partner, keyed by lowercase first name ("he", "she", or "name").
-   Left empty on purpose: each phone picks in Settings, or with one tap on the Skills screen. */
-var DEFAULT_PRONOUNS = {};
+/* How the skills refer to each partner, keyed by lowercase first name ("he", "she", or "name"). */
+var DEFAULT_PRONOUNS = { "rick":"he", "jenn":"she", "jen":"she" };

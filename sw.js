@@ -1,6 +1,6 @@
 /* Offline support. Bump VERSION whenever you change any app file,
    so phones pick up the new version. */
-var VERSION = "toward-2026-12-12a";
+var VERSION = "toward-2026-12-12b";
 var FILES = ["./", "index.html", "styles.css", "native.css", "content.js", "app.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"];
 var FONT_CACHE = "toward-fonts";

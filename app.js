@@ -201,14 +201,6 @@ function vSettings() {
         '<button data-act="setMe" data-k="p1" aria-pressed="' + (me === "p1") + '">' + esc(N("p1")) + '</button>' +
         '<button data-act="setMe" data-k="p2" aria-pressed="' + (me === "p2") + '">' + esc(N("p2")) + '</button></div>' +
         '<p class="small" style="margin-top:6px">This decides who “me” is in the app.</p></div>' +
-      ["p1", "p2"].map(function (k) {
-        var n = k === "p1" ? 1 : 2, cur = pronKey(k);
-        return '<div><p style="font-weight:700;margin-bottom:8px">How the app refers to ' + esc(N(k)) + '</p><div class="seg">' +
-          [["he", "He / him"], ["she", "She / her"], ["name", "By name"]].map(function (o) {
-            return '<button data-act="setPron" data-n="' + n + '" data-v="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '">' + o[1] + '</button>';
-          }).join("") + '</div></div>';
-      }).join("") +
-      '<p class="small">The skills are written in the first person. On each phone, they talk about the other partner with these words.</p>' +
     '</div>' +
     '<div class="panel stack">' +
       '<h2>Private on this phone</h2>' +
@@ -965,12 +957,7 @@ function thisWeekCard() {
 function vSkillList() {
   var wk = practices(now() - 7 * 24 * 3600 * 1000);
   var m = ui.mod || S.course.mod, mod = modOf(m), cw = courseWeek();
-  var pk = other(ME()), pn = pk === "p1" ? 1 : 2;
-  var ask = S.setup.p1 && S.setup.p2 && !S.setup["pn" + pn] ? '<div class="panel stack tight"><p style="font-weight:700">How should the skills refer to ' + esc(N(pk)) + '?</p>' +
-    '<div class="seg">' + [["he", "He / him"], ["she", "She / her"], ["name", "By name"]].map(function (o) {
-      return '<button data-act="setPron" data-n="' + pn + '" data-v="' + o[0] + '" aria-pressed="false">' + o[1] + '</button>';
-    }).join("") + '</div><p class="small">The skills are written in the first person. You can change this in Settings.</p></div>' : '';
-  var html = browserNote() + ask + '<div class="stack tight"><h1>DBT skills</h1><p class="lead">Your pocket coach for the TheraHive course. On a busy day, one minute of “Try it now” is the whole practice.</p></div>' +
+  var html = browserNote() + '<div class="stack tight"><h1>DBT skills</h1><p class="lead">Your pocket coach for the TheraHive course. On a busy day, one minute of “Try it now” is the whole practice.</p></div>' +
     thisWeekCard() +
     (wk.length ? '<button class="cardbtn" data-act="skillsTab" data-t="history"><span style="font-weight:700">This week: ' + practiceMinutes(wk) + ' min across ' + wk.length + ' practice' + (wk.length === 1 ? '' : 's') + '</span><span class="small">See your history</span></button>' : '') +
     '<div class="modtabs" role="group" aria-label="Module">' + DBT_MODULES.map(function (d) {

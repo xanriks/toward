@@ -36,7 +36,7 @@ Everything is saved on the device you use. Nothing is sent anywhere, and the cod
 - **Worksheets** (Skills, then Worksheets): fill them out on your phone. They save as you type. Send to Notion opens the iPhone share sheet; pick Notion and your "Worksheets (from Toward)" database.
 - **Private on each phone:** worksheets and personal moments are kept in a separate space on the phone (`toward-private-v1`). They are never in the shared backup and never in this repo. Settings, Export a private backup, saves them as a file.
 - **Personal moments** come from a private file (Settings, Add a private file). Keep that file out of GitHub.
-- **Both partners:** the skills are written in the first person. Settings, How the app refers to each of you, sets the pronouns (`{sub}`, `{obj}`, `{pos}` in `content.js`). Lines that differ for the partner who reaches and the partner who pulls back are written as `{ reach: "...", pull: "..." }`, and each phone shows the one that fits its person's check-in.
+- **Both partners:** the skills are written in the first person and refer to the other partner with `{sub}`, `{obj}`, `{pos}` in `content.js`. Pronouns come from `DEFAULT_PRONOUNS` in `content.js`. Lines that differ for the partner who reaches and the partner who pulls back are written as `{ reach: "...", pull: "..." }`, and each phone shows the one that fits its person's check-in.
 
 ## Links straight to a skill
 
