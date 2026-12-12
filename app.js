@@ -36,6 +36,20 @@ if (!Array.isArray(S.history)) {
   });
 }
 
+/* Private space: personal scenarios, personal notes, and worksheets.
+   Kept under its own key, so it's never part of the backup shared with a partner. */
+var PKEY = "toward-private-v1";
+var P = { scenes: {}, why: {}, ws: [], prefs: {} };
+try {
+  var praw = localStorage.getItem(PKEY);
+  if (praw) { var po = JSON.parse(praw); if (po && typeof po === "object") P = Object.assign(P, po); }
+} catch (e) {}
+if (!Array.isArray(P.ws)) P.ws = [];
+["scenes", "why", "prefs"].forEach(function (k) { if (!P[k] || typeof P[k] !== "object") P[k] = {}; });
+var savePTimer = null;
+function saveP() { try { localStorage.setItem(PKEY, JSON.stringify(P)); } catch (e) {} }
+function savePSoon() { clearTimeout(savePTimer); savePTimer = setTimeout(saveP, 300); }
+
 var saveTimer = null;
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); storageOk = true; }
@@ -62,6 +76,31 @@ function N(k) { return (S.setup[k] || "").trim() || (k === "p1" ? "Partner 1" : 
 function ME() { return S.setup.me === "p2" ? "p2" : "p1"; }
 function isMe(k) { return k === ME(); }
 function nm(k) { return isMe(k) ? "me" : N(k); }
+/* Partner pronouns: skill text uses {sub} {obj} {pos} {poss} {refl} for the other partner. */
+var PRON = { he: { sub: "he", obj: "him", pos: "his", poss: "his", refl: "himself" }, she: { sub: "she", obj: "her", pos: "her", poss: "hers", refl: "herself" } };
+function pronKey(k) {
+  var v = S.setup["pn" + (k === "p1" ? 1 : 2)]; if (v) return v;
+  return DEFAULT_PRONOUNS[(S.setup[k] || "").trim().toLowerCase()] || "name";
+}
+function T(str) {
+  if (typeof str !== "string" || str.indexOf("{") < 0) return str;
+  var k = other(ME()), nm = N(k);
+  var m = PRON[pronKey(k)] || { sub: nm, obj: nm, pos: nm + "’s", poss: nm + "’s", refl: nm };
+  return str.replace(/\{(sub|obj|pos|poss|refl|Sub|Obj|Pos)\}/g, function (_, t) {
+    var w = m[t.toLowerCase()];
+    return t.charAt(0) !== t.charAt(0).toLowerCase() ? w.charAt(0).toUpperCase() + w.slice(1) : w;
+  });
+}
+/* Which side of the pursue/withdraw loop this phone's person tends toward, from their check-in. */
+function mySide() { var r = S.results[ME()]; return r ? STYLES[styleOf(r)].side : null; }
+function V(v) {
+  if (v == null) return "";
+  if (typeof v === "string") return T(v);
+  var sd = mySide();
+  if (sd && v[sd]) return T(v[sd]);
+  return T("If I tend to reach for closeness: " + v.reach + "\n\nIf I tend to pull back: " + v.pull);
+}
+function H(v) { return esc(V(v)).replace(/\n/g, "<br>"); }
 function therapist() { return (S.setup.therapist || "").trim(); }
 function COLOR(k) { return k === "p1" ? "var(--a)" : "var(--b)"; }
 var toastTimer = null;
@@ -119,7 +158,7 @@ function render() {
   var fn = { prep: vPrep, log: vLog, sessions: vSessions, connect: vConnect, skills: vSkills, settings: vSettings, setup: vSetup }[ui.view];
   stopSkillTimer();
   el.innerHTML = fn();
-  var key = ui.view + "|" + (ui.session || "") + "|" + ui.connect + "|" + ui.skillsTab + "|" + ui.skill + "|" + ui.mod;
+  var key = ui.view + "|" + (ui.session || "") + "|" + ui.connect + "|" + ui.skillsTab + "|" + ui.skill + "|" + ui.mod + "|" + (ui.wsEntry || "") + "|" + (ui.patterns ? 1 : 0);
   if (key !== lastRendered) { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); lastRendered = key; }
   after();
 }
@@ -162,6 +201,23 @@ function vSettings() {
         '<button data-act="setMe" data-k="p1" aria-pressed="' + (me === "p1") + '">' + esc(N("p1")) + '</button>' +
         '<button data-act="setMe" data-k="p2" aria-pressed="' + (me === "p2") + '">' + esc(N("p2")) + '</button></div>' +
         '<p class="small" style="margin-top:6px">This decides who “me” is in the app.</p></div>' +
+      ["p1", "p2"].map(function (k) {
+        var n = k === "p1" ? 1 : 2, cur = pronKey(k);
+        return '<div><p style="font-weight:700;margin-bottom:8px">How the app refers to ' + esc(N(k)) + '</p><div class="seg">' +
+          [["he", "He / him"], ["she", "She / her"], ["name", "By name"]].map(function (o) {
+            return '<button data-act="setPron" data-n="' + n + '" data-v="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '">' + o[1] + '</button>';
+          }).join("") + '</div></div>';
+      }).join("") +
+      '<p class="small">The skills are written in the first person. On each phone, they talk about the other partner with these words.</p>' +
+    '</div>' +
+    '<div class="panel stack">' +
+      '<h2>Private on this phone</h2>' +
+      '<p>Your worksheets and personal moments live in a separate private space on this phone. They’re never part of the backup you share with your partner, and they’re never in the app’s code.</p>' +
+      '<p class="small">' + live(P.ws).length + ' worksheet' + (live(P.ws).length === 1 ? '' : 's') + ' · ' + Object.keys(P.scenes).reduce(function (n, k) { return n + (P.scenes[k] || []).length; }, 0) + ' personal moments</p>' +
+      '<label class="btn ghost" for="importFile" style="margin:0;font-weight:700">Add a private file</label>' +
+      '<button class="btn ghost" data-act="wsExportAll">Send all worksheets to Notion</button>' +
+      '<button class="btn ghost" data-act="privateExport">Export a private backup</button>' +
+      '<label class="check"><input type="checkbox" data-act="prefCourse"' + (P.prefs.hideCourse ? '' : ' checked') + '><span style="text-decoration:none;color:var(--ink)">Show the TheraHive “This week” card on this phone</span></label>' +
     '</div>' +
     '<div class="panel stack">' +
       '<h2>Backup and moving data</h2>' +
@@ -178,7 +234,7 @@ function vSettings() {
     '</div>' +
     '<div class="panel stack">' +
       '<h2>Start over</h2>' +
-      '<p class="small">Erases everything in the app on this phone and takes you back to the welcome screen. Export a backup first if you might want it later.</p>' +
+      '<p class="small">Erases everything in the app on this phone, including private worksheets, and takes you back to the welcome screen. Export both backups first if you might want them later.</p>' +
       '<button class="btn danger" data-act="erase">Erase and start over</button>' +
     '</div>' +
     (storageOk ? '' : '<p class="err">This browser isn’t letting the app save. Private browsing can cause this.</p>') +
@@ -225,7 +281,7 @@ function vPrep() {
     '<div class="panel stack tight"><h2>Since ' + (ls ? 'last session' : 'last week') + '</h2>' +
       (entries.length ? '<p>' + entries.length + ' log ' + (entries.length === 1 ? 'entry' : 'entries') + (countLine ? ': ' + esc(countLine) : '') + '.</p>' : '<p class="small">No log entries yet. Add moments as they happen on the Log tab.</p>') +
       (function () { var pr = entries.filter(function (x) { return x.tag === "practice"; }); return pr.length ? '<p>Skills practice: <strong>' + practiceMinutes(pr) + ' min</strong> across ' + pr.length + ' practice' + (pr.length === 1 ? '' : 's') + '.</p>' : ''; })() +
-      (function () { var ws = weekSkills(); return ws.length ? '<p>TheraHive this week: ' + ws.map(function (k) { return '<button class="link" data-act="openSkill" data-i="' + skillIdx(k.id) + '">' + esc(k.name) + '</button>'; }).join(", ") + '</p>' : ''; })() +
+      (function () { var ws = P.prefs.hideCourse ? [] : weekSkills(); return ws.length ? '<p>TheraHive this week: ' + ws.map(function (k) { return '<button class="link" data-act="openSkill" data-i="' + skillIdx(k.id) + '">' + esc(k.name) + '</button>'; }).join(", ") + '</p>' : ''; })() +
       (flagged.length ? '<h3 style="margin-top:8px">To bring up</h3>' + flagged.map(logItem).join("") : '') +
       (entries.length > flagged.length ? '<button class="link" data-act="nav" data-v="log" style="align-self:flex-start">See everything in the log</button>' : '') +
     '</div>' +
@@ -795,6 +851,7 @@ function deckName(id) { var d = DBT_DECKS.filter(function (x) { return x.id === 
 function openDeep(sub) {
   ui.deep = true; ui.skillsTab = "skills"; ui.skill = null;
   if (sub === "cards") { ui.skillsTab = "cards"; return; }
+  if (sub === "ws") { ui.skillsTab = "ws"; ui.wsEntry = null; return; }
   if (sub === "week") {
     ui.mod = S.course.mod;
     var ws = weekSkills().filter(function (k) { return !/-(intro|block|goals)$/.test(k.id); });
@@ -877,15 +934,18 @@ function cancelPractice() {
 
 function vSkills() {
   var t = ui.skillsTab || "skills";
-  var body = t === "cards" ? vCards() : t === "history" ? vPracticeHistory() : (ui.skill != null ? vSkill(ui.skill) : vSkillList());
+  var body = t === "cards" ? vCards() : t === "history" ? vPracticeHistory() : t === "ws" ? (wsFind(ui.wsEntry) ? vWsEntry(wsFind(ui.wsEntry)) : vWsList()) :
+    (ui.skill != null ? vSkill(ui.skill) : ui.patterns ? vPatterns() : vSkillList());
   return '<div class="stack">' +
-    '<div class="seg"><button data-act="skillsTab" data-t="skills" aria-pressed="' + (t === "skills") + '">Skills</button><button data-act="skillsTab" data-t="cards" aria-pressed="' + (t === "cards") + '">Flashcards</button><button data-act="skillsTab" data-t="history" aria-pressed="' + (t === "history") + '">History</button></div>' +
+    '<div class="seg four">' + [["skills", "Skills"], ["ws", "Worksheets"], ["cards", "Cards"], ["history", "History"]].map(function (o) {
+      return '<button data-act="skillsTab" data-t="' + o[0] + '" aria-pressed="' + (t === o[0]) + '">' + o[1] + '</button>';
+    }).join("") + '</div>' +
     body + '</div>';
 }
 function skillCard(s, i) {
   var n = practiceCount(s.id);
   return '<button class="cardbtn skillcard" data-act="openSkill" data-i="' + i + '"><span class="tile" aria-hidden="true">' + s.ic + '</span>' +
-    '<span class="grow"><span style="font-weight:700">' + esc(s.name) + '</span><span class="clamp">' + esc(s.one) + '</span>' +
+    '<span class="grow"><span style="font-weight:700">' + esc(s.name) + '</span><span class="clamp">' + H(s.one) + '</span>' +
     (n ? '<span class="tag flag" style="align-self:flex-start">Practiced ' + n + '× this week</span>' : '') + '</span></button>';
 }
 function browserNote() {
@@ -894,6 +954,7 @@ function browserNote() {
     (S.setup.p1 && S.setup.p2 ? '' : ' (This browser copy isn’t set up.)') + '</div>';
 }
 function thisWeekCard() {
+  if (P.prefs.hideCourse) return '';
   var cm = modOf(S.course.mod), cw = courseWeek(), ws = weekSkills();
   var head = cw < 1 ? cm.name + ' · starts ' + fmtDate(S.course.start) : cw > cm.weeks ? cm.name + ' · finished' : cm.name + ' · Week ' + cw + ' of ' + cm.weeks;
   var body = cw > cm.weeks ? '<p>That module is done. Tap Change to pick your next one.</p>' :
@@ -904,13 +965,19 @@ function thisWeekCard() {
 function vSkillList() {
   var wk = practices(now() - 7 * 24 * 3600 * 1000);
   var m = ui.mod || S.course.mod, mod = modOf(m), cw = courseWeek();
-  var html = browserNote() + '<div class="stack tight"><h1>DBT skills</h1><p class="lead">Your pocket coach for the TheraHive course. On a busy day, one minute of “Try it now” is the whole practice.</p></div>' +
+  var pk = other(ME()), pn = pk === "p1" ? 1 : 2;
+  var ask = S.setup.p1 && S.setup.p2 && !S.setup["pn" + pn] ? '<div class="panel stack tight"><p style="font-weight:700">How should the skills refer to ' + esc(N(pk)) + '?</p>' +
+    '<div class="seg">' + [["he", "He / him"], ["she", "She / her"], ["name", "By name"]].map(function (o) {
+      return '<button data-act="setPron" data-n="' + pn + '" data-v="' + o[0] + '" aria-pressed="false">' + o[1] + '</button>';
+    }).join("") + '</div><p class="small">The skills are written in the first person. You can change this in Settings.</p></div>' : '';
+  var html = browserNote() + ask + '<div class="stack tight"><h1>DBT skills</h1><p class="lead">Your pocket coach for the TheraHive course. On a busy day, one minute of “Try it now” is the whole practice.</p></div>' +
     thisWeekCard() +
     (wk.length ? '<button class="cardbtn" data-act="skillsTab" data-t="history"><span style="font-weight:700">This week: ' + practiceMinutes(wk) + ' min across ' + wk.length + ' practice' + (wk.length === 1 ? '' : 's') + '</span><span class="small">See your history</span></button>' : '') +
     '<div class="modtabs" role="group" aria-label="Module">' + DBT_MODULES.map(function (d) {
       return '<button class="chip" data-act="mod" data-m="' + d.id + '" aria-pressed="' + (d.id === m) + '"><span aria-hidden="true">' + d.ic + '</span> ' + esc(d.short) + '</button>';
     }).join("") + '</div>' +
-    '<div class="stack tight"><h2>' + esc(mod.name) + '</h2><p class="small">' + esc(mod.one) + '</p></div>';
+    '<div class="stack tight"><h2>' + esc(mod.name) + '</h2><p class="small">' + esc(mod.one) + '</p></div>' +
+    (m === "ie" ? '<button class="cardbtn skillcard" data-act="patterns"><span class="tile" aria-hidden="true">⚖️</span><span class="grow"><span style="font-weight:700">Short- and long-term consequences</span><span class="clamp">11 common behaviors: what each gives you now, and what it can cost over time.</span></span></button>' : '');
   var last = null;
   DBT_SKILLS.forEach(function (s, i) {
     if (s.mod !== m) return;
@@ -947,25 +1014,172 @@ function vSkill(i) {
   var at = same.indexOf(i), pi = at > 0 ? same[at - 1] : null, ni = at < same.length - 1 ? same[at + 1] : null;
   var n = practiceCount(s.id);
   var h2 = function (t) { return '<h2 style="font-size:19px">' + t + '</h2>'; };
+  var mine = P.scenes[s.id] || [];
+  var beh = DBT_BEHAVIORS.filter(function (b) { return b.skills.indexOf(s.id) >= 0; });
+  var wsId = SKILL_WS[s.id], wsD = wsId ? wsDef(wsId) : null, link = SKILL_LINKS[s.id];
+  var wsN = wsD ? live(P.ws).filter(function (e) { return e.w === wsId; }).length : 0;
   return browserNote() + '<button class="link" data-act="skillBack" style="align-self:flex-start">← All skills</button>' +
     '<div class="skilltop"><span class="tile big" aria-hidden="true">' + s.ic + '</span><div><p class="small" style="font-weight:700">' + esc(mod.name) + (s.wk ? ' · Week ' + s.wk : '') + '</p><h1>' + esc(s.name) + '</h1></div></div>' +
-    '<p class="lead" style="color:var(--ink)">' + esc(s.one) + '</p>' +
+    '<p class="lead" style="color:var(--ink)">' + H(s.one) + '</p>' +
     (s.states ? '<div class="minds"><div><strong>Reasonable</strong><span>Cool, logic only</span></div><div class="wise"><strong>Wise</strong><span>Both</span></div><div><strong>Emotion</strong><span>Hot, urges</span></div></div>' : '') +
+    (SKILL_WHEN[s.id] ? '<div class="panel when stack tight">' + h2("When to use it") + '<p>' + H(SKILL_WHEN[s.id]) + '</p></div>' : '') +
+    (mine.length ? '<div class="panel mine stack tight">' + h2("My moments") + '<p class="small">Private to this phone. Real times this skill fits, and the signs it’s needed.</p>' +
+      mine.map(function (m) {
+        return '<div class="moment"><strong>' + H(m.t) + '</strong>' +
+          (m.sign ? '<p><span class="lab">The signs</span>' + H(m.sign) + '</p>' : '') +
+          (m.use ? '<p><span class="lab">Use it</span>' + H(m.use) + '</p>' : '') + '</div>';
+      }).join("") + '</div>' : '') +
     (s.steps ? '<div class="panel stack tight">' + h2("The steps") + '<div class="steps">' + s.steps.map(function (st) {
-      return '<div class="step"><span class="key" aria-hidden="true">' + esc(st[0]) + '</span><div><strong>' + esc(st[1]) + '</strong><p>' + esc(st[2]) + '</p></div></div>';
+      return '<div class="step"><span class="key" aria-hidden="true">' + esc(st[0]) + '</span><div><strong>' + esc(st[1]) + '</strong><p>' + H(st[2]) + '</p></div></div>';
     }).join("") + '</div></div>' : '') +
-    (s.how ? '<div class="panel stack tight">' + h2(s.steps ? "Also" : "How to do it") + '<ol class="ideas">' + s.how.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join("") + '</ol></div>' : '') +
-    (s.script ? '<div class="panel stack tight">' + h2("Example") + '<p class="script">' + esc(s.script).replace(/\n/g, "<br>") + '</p></div>' : '') +
-    (s.caution ? '<p class="caution">' + esc(s.caution) + '</p>' : '') +
-    '<div class="panel try stack tight">' + h2("Try it now") + '<p>' + esc(s.tryit) + '</p>' + timerBlock(i) + '</div>' +
-    '<div class="panel stack tight">' + h2("Why it helps") + '<p>' + esc(s.why) + '</p></div>' +
-    '<div class="panel stack tight">' + h2("Practice ideas") + '<ul class="ideas">' + s.ideas.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join("") + '</ul></div>' +
-    '<div class="panel stack tight">' + h2("Self-check") + '<p style="font-family:Literata,Georgia,serif;font-size:18px">' + esc(s.check) + '</p></div>' +
+    (s.how ? '<div class="panel stack tight">' + h2(s.steps ? "Also" : "How to do it") + '<ol class="ideas">' + s.how.map(function (x) { return '<li>' + H(x) + '</li>'; }).join("") + '</ol></div>' : '') +
+    (s.script ? '<div class="panel stack tight">' + h2("Example") + '<p class="script">' + H(s.script) + '</p></div>' : '') +
+    (s.caution ? '<p class="caution">' + H(s.caution) + '</p>' : '') +
+    (beh.length ? '<div class="panel stack tight">' + h2("Short- and long-term") + '<p class="small">What this skill can replace: what each behavior gives you now, and what it can cost over time.</p>' +
+      beh.map(behaviorRow).join("") + '<button class="link" data-act="patterns" style="align-self:flex-start">See all 11 behaviors</button></div>' : '') +
+    '<div class="panel try stack tight">' + h2("Try it now") + '<p>' + H(s.tryit) + '</p>' + timerBlock(i) + '</div>' +
+    (wsD ? '<button class="btn" data-act="wsNew" data-w="' + wsD.id + '">' + esc(wsD.ic) + ' Fill out: ' + esc(wsD.name) + '</button>' +
+      (wsN ? '<button class="link" data-act="wsShowType" data-w="' + wsD.id + '" style="align-self:center">' + wsN + ' saved</button>' : '') : '') +
+    (link ? '<a class="btn ghost" href="' + esc(link.url) + '" target="_blank" rel="noopener">' + esc(link.label) + ' ↗</a>' : '') +
+    '<div class="panel stack tight">' + h2("Why it helps") + '<p>' + H(P.why[s.id] || s.why) + '</p></div>' +
+    '<div class="panel stack tight">' + h2("Practice ideas") + '<ul class="ideas">' + s.ideas.map(function (x) { return '<li>' + H(x) + '</li>'; }).join("") + '</ul></div>' +
+    '<div class="panel stack tight">' + h2("Self-check") + '<p style="font-family:Literata,Georgia,serif;font-size:18px">' + H(s.check) + '</p></div>' +
     '<button class="btn ghost" data-act="logPractice" data-i="' + i + '">Already practiced? Log it without the timer</button>' +
     (n ? '<p class="small" style="text-align:center">Practiced ' + n + '× in the past week</p>' : '') +
     '<p class="small">Source: ' + esc(s.src) + '</p>' +
     '<div class="row">' + (pi != null ? '<button class="btn ghost" data-act="openSkill" data-i="' + pi + '">← ' + esc(DBT_SKILLS[pi].name) + '</button>' : '<span></span>') +
       (ni != null ? '<button class="btn ghost" data-act="openSkill" data-i="' + ni + '">' + esc(DBT_SKILLS[ni].name) + ' →</button>' : '<span></span>') + '</div>';
+}
+
+/* Short- and long-term consequences of common interpersonal behaviors */
+function behaviorRow(b) {
+  return '<div class="beh"><strong>' + esc(b.name) + '</strong>' +
+    '<div class="nowlater"><div><span class="lab">Right now</span>' + esc(b.now) + '</div><div><span class="lab">Over time</span>' + esc(b.later) + '</div></div>' +
+    (b.ok ? '<p class="small">' + esc(b.ok) + '</p>' : '') + '</div>';
+}
+function vPatterns() {
+  return browserNote() + '<button class="link" data-act="patternsBack" style="align-self:flex-start">← All skills</button>' +
+    '<div class="stack tight"><p class="small" style="font-weight:700">Interpersonal Effectiveness</p><h1>Short- and long-term consequences</h1><p class="lead">' + esc(BEHAVIOR_INTRO) + '</p></div>' +
+    '<button class="btn" data-act="wsNew" data-w="behaviors">⚖️ Fill out the worksheet</button>' +
+    DBT_BEHAVIORS.map(function (b) {
+      return '<div class="panel stack tight">' + behaviorRow(b) +
+        '<div class="chips">' + b.skills.map(function (id) { var j = skillIdx(id); return j < 0 ? '' : '<button class="chip" data-act="openSkill" data-i="' + j + '">' + esc(DBT_SKILLS[j].name) + '</button>'; }).join("") + '</div>' +
+        '<button class="link" data-act="wsNew" data-w="behaviors" data-b="' + b.id + '" style="align-self:flex-start">Notice this in myself → worksheet</button></div>';
+    }).join("") +
+    '<p class="caution">' + esc(BEHAVIOR_NOTE) + '</p>' +
+    '<p class="small">Source: Pros and Cons of Specific Interpersonal Behaviors (DBT Interpersonal Effectiveness handout), in my own words.</p>';
+}
+
+/* ================= worksheets (private to this phone) ================= */
+function wsDef(id) { return DBT_WORKSHEETS.filter(function (w) { return w.id === id; })[0]; }
+function wsFind(id) { if (!id) return null; var e = P.ws.filter(function (x) { return x.id === id && !x.deleted; })[0]; return e && wsDef(e.w) ? e : null; }
+function wsFilled(e) { return Object.keys(e.v || {}).filter(function (k) { return String(e.v[k] || "").trim(); }).length; }
+function wsSnippet(e) {
+  var d = wsDef(e.w), first = "";
+  d.fields.some(function (f) {
+    var v = e.v[f.id]; if (!v) return false;
+    if (f.type === "behavior") { var b = DBT_BEHAVIORS.filter(function (x) { return x.id === v; })[0]; first = b ? b.name : ""; return !!first; }
+    if (f.type === "text" || f.type === "area") { first = String(v).trim(); return !!first; }
+    return false;
+  });
+  return first.length > 70 ? first.slice(0, 68) + "…" : first;
+}
+function wsSummary(d, e) {
+  if (d.sum === "yes") {
+    var q = d.fields.filter(function (f) { return f.type === "yesno"; }), y = q.filter(function (f) { return e.v[f.id] === "Yes"; }).length;
+    return y + ' of ' + q.length + ' yes. ' + (y >= 7 ? 'Ask, or say no, firmly.' : y >= 4 ? 'A middle level: ask or say no clearly, and stay open.' : 'Keep it gentle, or hold off for now.');
+  }
+  if (d.sum === "please") {
+    var p = d.fields.filter(function (f) { return f.type === "choice"; }), ok = p.filter(function (f) { return e.v[f.id] === "Yes"; }).length;
+    return ok + ' of ' + p.length + ' letters covered today.';
+  }
+  return "";
+}
+function wsField(e, f) {
+  var v = e.v[f.id], lab = '<label for="wf-' + f.id + '">' + esc(f.label) + '</label>';
+  var chips = function (opts) {
+    return '<div class="chips">' + opts.map(function (o) {
+      var val = Array.isArray(o) ? o[0] : o, txt = Array.isArray(o) ? o[1] : o;
+      return '<button class="chip" data-act="wsPick" data-f="' + f.id + '" data-v="' + esc(val) + '" aria-pressed="' + (String(v) === String(val)) + '">' + esc(txt) + '</button>';
+    }).join("") + '</div>';
+  };
+  var hint = f.hint ? '<p class="small">' + esc(f.hint) + '</p>' : '';
+  if (f.type === "text") return '<div>' + lab + '<input type="text" id="wf-' + f.id + '" data-wsf="' + f.id + '" value="' + esc(v || "") + '">' + hint + '</div>';
+  if (f.type === "area") return '<div>' + lab + '<textarea id="wf-' + f.id + '" data-wsf="' + f.id + '" rows="3">' + esc(v || "") + '</textarea>' + hint + '</div>';
+  var p = '<p style="font-weight:700;margin-bottom:8px">' + esc(f.label) + '</p>';
+  if (f.type === "scale") return '<div>' + p + chips([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + '</div>';
+  if (f.type === "yesno") return '<div>' + p + chips(["Yes", "No"]) + '</div>';
+  if (f.type === "choice") return '<div>' + p + chips(f.opts) + hint + '</div>';
+  if (f.type === "behavior") {
+    var b = DBT_BEHAVIORS.filter(function (x) { return x.id === v; })[0];
+    return '<div>' + p + chips(DBT_BEHAVIORS.map(function (x) { return [x.id, x.name]; })) + (b ? '<div class="panel sunk">' + behaviorRow(b) + '</div>' : '') + '</div>';
+  }
+  return '';
+}
+function vWsEntry(e) {
+  var d = wsDef(e.w), sk = skillIdx(d.skill), sum = wsSummary(d, e);
+  return '<button class="link" data-act="wsBack" style="align-self:flex-start">← All worksheets</button>' +
+    '<div class="skilltop"><span class="tile big" aria-hidden="true">' + d.ic + '</span><div><p class="small" style="font-weight:700">' + esc(fmtDate(ymd(new Date(e.at)))) + ' · saves as you type</p><h1>' + esc(d.name) + '</h1></div></div>' +
+    '<p class="lead" style="color:var(--ink)">' + esc(d.intro) + '</p>' +
+    (sk >= 0 ? '<button class="link" data-act="openSkill" data-i="' + sk + '" style="align-self:flex-start">Open the ' + esc(DBT_SKILLS[sk].name) + ' skill</button>' : '') +
+    '<div class="panel stack">' + d.fields.map(function (f) { return wsField(e, f); }).join("") + '</div>' +
+    (sum ? '<p class="caution">' + esc(sum) + '</p>' : '') +
+    (navigator.share ? '<button class="btn" data-act="wsShare">Send to Notion</button><button class="btn ghost" data-act="wsCopy">Copy</button>'
+      : '<button class="btn" data-act="wsCopy">Copy for Notion</button>') +
+    '<button class="btn ghost" data-act="wsBack">Done</button>' +
+    '<button class="btn danger" data-act="wsDel">Delete this worksheet</button>' +
+    '<p class="small">Private to this phone. ' + (navigator.share ? 'Send to Notion opens the share sheet: pick Notion, then your Worksheets database or any page.' : 'Copy, then paste into your Worksheets database in Notion.') + '</p>';
+}
+function vWsList() {
+  var all = live(P.ws).filter(function (e) { return wsDef(e.w); }).sort(function (a, b) { return b.updatedAt - a.updatedAt; });
+  var only = ui.wsType ? all.filter(function (e) { return e.w === ui.wsType; }) : all;
+  var row = function (e) {
+    var d = wsDef(e.w), sn = wsSnippet(e);
+    return '<button class="cardbtn skillcard" data-act="wsOpen" data-id="' + e.id + '"><span class="tile" aria-hidden="true">' + d.ic + '</span>' +
+      '<span class="grow"><span style="font-weight:700">' + esc(d.name) + '</span><span class="small">' + esc(fmtDate(ymd(new Date(e.at)))) + (sn ? ' · ' + esc(sn) : '') + '</span></span></button>';
+  };
+  var html = '<div class="stack tight"><h1>Worksheets</h1><p class="lead">Fill these out right on your phone. They save as you type and stay private to this phone.</p></div>';
+  if (ui.wsType) {
+    var d0 = wsDef(ui.wsType);
+    html += '<div class="between"><h2>' + esc(d0 ? d0.name : "") + '</h2><button class="link" data-act="wsShowType" data-w="">Show all</button></div>' +
+      '<button class="btn" data-act="wsNew" data-w="' + ui.wsType + '">New</button>' +
+      (only.length ? '<div class="stack tight">' + only.map(row).join("") + '</div>' : '<p class="small">None saved yet.</p>');
+    return html;
+  }
+  if (all.length) html += '<h2>Recent</h2><div class="stack tight">' + all.slice(0, 5).map(row).join("") + '</div>' +
+    (all.length > 5 ? '<p class="small">' + (all.length - 5) + ' more below, by worksheet.</p>' : '');
+  html += '<h2>Start a new one</h2>';
+  DBT_MODULES.forEach(function (m) {
+    var list = DBT_WORKSHEETS.filter(function (w) { return w.mod === m.id; });
+    if (!list.length) return;
+    html += '<h3 class="grouplab">' + esc(m.name) + '</h3><div class="skillgrid">' + list.map(function (w) {
+      var c = all.filter(function (e) { return e.w === w.id; }).length;
+      return '<div class="wsrow"><button class="cardbtn skillcard" data-act="wsNew" data-w="' + w.id + '"><span class="tile" aria-hidden="true">' + w.ic + '</span>' +
+        '<span class="grow"><span style="font-weight:700">' + esc(w.name) + '</span><span class="clamp">' + esc(w.intro) + '</span></span></button>' +
+        (c ? '<button class="link" data-act="wsShowType" data-w="' + w.id + '">' + c + ' saved</button>' : '') + '</div>';
+    }).join("") + '</div>';
+  });
+  html += '<div class="panel stack tight"><h2>Send to Notion</h2><p class="small">Send every worksheet at once as a file you can add to Notion, or open any worksheet and tap Send to Notion.</p>' +
+    '<button class="btn ghost" data-act="wsExportAll">Send all worksheets to Notion</button></div>';
+  return html;
+}
+function wsMarkdown(e) {
+  var d = wsDef(e.w), sk = skillIdx(d.skill), L = [];
+  L.push("# " + d.name + " · " + fmtDate(ymd(new Date(e.at))));
+  L.push("**Worksheet:** " + d.name + (sk >= 0 ? "  \n**Skill:** " + DBT_SKILLS[sk].name : "") + "  \n**Date:** " + ymd(new Date(e.at)), "");
+  d.fields.forEach(function (f) {
+    var v = e.v[f.id]; if (v == null || String(v).trim() === "") return;
+    if (f.type === "behavior") {
+      var b = DBT_BEHAVIORS.filter(function (x) { return x.id === v; })[0]; if (!b) return;
+      L.push("**" + f.label + ":** " + b.name, "_Right now:_ " + b.now + "  \n_Over time:_ " + b.later, "");
+      return;
+    }
+    var lab = /[?…:]$/.test(f.label) ? f.label : f.label + ":";
+    if (f.type === "area") L.push("**" + f.label + "**", String(v).trim(), "");
+    else L.push("**" + lab + "** " + String(v).trim(), "");
+  });
+  var sum = wsSummary(d, e); if (sum) L.push("_" + sum + "_", "");
+  return L.join("\n").trim() + "\n";
 }
 
 /* Where you are in the TheraHive course */
@@ -1015,11 +1229,10 @@ function vCards() {
   var c = DBT_CARDS[d][order[pos]], sess = cardSession();
   sess.deck = d; sess.seen[d + order[pos]] = 1;
   var n = Object.keys(sess.seen).length;
-  var br = function (s) { return esc(s).replace(/\n/g, "<br>"); };
   return '<div class="chips">' + DBT_DECKS.map(function (k) { return '<button class="chip" data-act="deck" data-d="' + k.id + '" aria-pressed="' + (d === k.id) + '">' + esc(k.name) + ' (' + DBT_CARDS[k.id].length + ')</button>'; }).join("") + '</div>' +
     '<button class="flip' + (ui.flipped ? ' on' : '') + '" data-act="flip" aria-label="Flip card"><span class="inner">' +
-      '<span class="face"><span class="lab">' + (d === "life" ? "Which skill?" : "Question") + '</span><span class="fq">' + br(c[0]) + '</span><span class="hint">Tap to flip</span></span>' +
-      '<span class="face back"><span class="lab">Answer</span><span class="fq">' + br(c[1]) + '</span><span class="hint">Tap to flip back</span></span>' +
+      '<span class="face"><span class="lab">' + (d === "life" ? "Which skill?" : "Question") + '</span><span class="fq">' + H(c[0]) + '</span><span class="hint">Tap to flip</span></span>' +
+      '<span class="face back"><span class="lab">Answer</span><span class="fq">' + H(c[1]) + '</span><span class="hint">Tap to flip back</span></span>' +
     '</span></button>' +
     '<div class="between"><button class="btn ghost inline" data-act="cardPrev"' + (pos === 0 ? ' disabled' : '') + '>← Prev</button>' +
       '<span class="small" style="font-variant-numeric:tabular-nums">' + (pos + 1) + ' of ' + order.length + '</span>' +
@@ -1059,10 +1272,11 @@ function vSkillsHow() {
     '<li><strong>Modules:</strong> tap a module to see all its skills by week. The steps, examples, and order follow the TheraHive course.</li>' +
     '<li><strong>Start with “Try it now.”</strong> Pick a length, tap Start, and do it. On a busy day, one minute is the whole practice, and it counts.</li>' +
     '<li><strong>Finish and log</strong> saves how long you practiced, plus a line on what you noticed and how helpful it was.</li>' +
+    '<li><strong>Worksheets:</strong> fill them out right here. They save as you type, stay private to this phone, and Send to Notion puts them in Notion.</li>' +
     '<li><strong>Flashcards:</strong> tap a card to flip it. There’s a deck for each module, plus Real life, which asks which skill fits a moment. Your time is tracked too.</li>' +
     '<li><strong>History</strong> shows your minutes by skill and sends your practice to Notion.</li>' +
     '<li><strong>Source:</strong> each skill shows where it comes from in the TheraHive course.</li>' +
-    '</ol><p class="small">For anyone reading: these are personal learning notes, written in my own words. Nothing here is for you to do.</p></div>';
+    '</ol><p class="small">The skills are written in plain words, in the first person. Worksheets and personal moments stay private to this phone.</p></div>';
 }
 
 /* Log sheet: shared by timed practice, flashcards, and logging without the timer */
@@ -1186,6 +1400,13 @@ function shareOrDownload(filename, text, type) {
     '.script{font-family:Literata,Georgia,serif;font-size:17px;line-height:1.55;background:var(--sunk);border-radius:12px;padding:14px 16px;margin:0}' +
     '.caution{background:var(--b-soft);border-radius:12px;padding:12px 14px;font-size:15px;margin:0}' +
     '.banner{background:var(--b-soft);border-radius:12px;padding:12px 14px}' +
+    '.seg.four button{font-size:14px;padding:0 4px}' +
+    '.when{background:var(--sunk)}.mine{background:var(--b-soft)}' +
+    '.moment{display:flex;flex-direction:column;gap:6px;padding:12px 0;border-top:1px solid var(--line)}.moment:first-of-type{border-top:0;padding-top:4px}.moment p{margin:0}' +
+    '.lab{display:block;font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}' +
+    '.beh{display:flex;flex-direction:column;gap:8px}.nowlater{display:grid;grid-template-columns:1fr 1fr;gap:10px}.nowlater>div{background:var(--sunk);border-radius:10px;padding:10px 12px;font-size:15px}' +
+    '.panel.sunk{background:var(--sunk);margin-top:10px}.panel.sunk .nowlater>div{background:var(--surface)}' +
+    '.wsrow{display:flex;flex-direction:column;gap:4px}.wsrow .link{align-self:flex-end}' +
     '@media (prefers-reduced-motion:reduce){.flip .inner{transition:none}#ringArc{transition:none}}';
   var el = document.createElement("style"); el.textContent = css; document.head.appendChild(el);
 })();
@@ -1211,7 +1432,8 @@ var A = {
   },
   erase: function () {
     ask("Erase everything in the app on this phone and start over? This can’t be undone.", "Erase and start over", function () {
-      try { localStorage.removeItem(KEY); } catch (e) {}
+      try { localStorage.removeItem(KEY); localStorage.removeItem(PKEY); } catch (e) {}
+      P = { scenes: {}, why: {}, ws: [], prefs: {} };
       S = BLANK(); ui.run = null; ui.justDone = null; setView("setup");
     });
   },
@@ -1306,10 +1528,54 @@ var A = {
     try { navigator.clipboard.writeText(c).then(function () { b.textContent = "Copied"; }, function () { b.textContent = "Copy didn’t work. Code: " + c; }); }
     catch (e) { b.textContent = "Copy didn’t work. Code: " + c; }
   },
-  skillsTab: function (b) { if ((ui.skillsTab || "skills") === "cards" && b.dataset.t !== "cards") endCards(true); ui.skillsTab = b.dataset.t; if (b.dataset.t === "skills") ui.skill = null; render(); window.scrollTo(0, 0); },
-  openSkill: function (b) { if (ui.skillsTab === "cards") endCards(true); ui.skillsTab = "skills"; ui.skill = +b.dataset.i; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
+  skillsTab: function (b) { if ((ui.skillsTab || "skills") === "cards" && b.dataset.t !== "cards") endCards(true); ui.skillsTab = b.dataset.t; if (b.dataset.t === "skills") { ui.skill = null; ui.patterns = false; } if (b.dataset.t === "ws") { ui.wsEntry = null; ui.wsType = null; } render(); window.scrollTo(0, 0); },
+  openSkill: function (b) { if (ui.skillsTab === "cards") endCards(true); ui.skillsTab = "skills"; ui.patterns = false; ui.skill = +b.dataset.i; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
   skillBack: function () { ui.skill = null; render(); window.scrollTo(0, 0); },
   mod: function (b) { ui.mod = b.dataset.m; render(); },
+  patterns: function () { ui.skillsTab = "skills"; ui.skill = null; ui.patterns = true; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
+  patternsBack: function () { ui.patterns = false; render(); window.scrollTo(0, 0); },
+  setPron: function (b) { S.setup["pn" + b.dataset.n] = b.dataset.v; S.setup.updatedAt = now(); save(); render(); },
+  prefCourse: function (b) { P.prefs.hideCourse = !b.checked; saveP(); render(); },
+  wsNew: function (b) {
+    var e = { id: uid(), w: b.dataset.w, at: now(), updatedAt: now(), v: {} };
+    if (b.dataset.b) e.v.b = b.dataset.b;
+    P.ws.push(e); saveP();
+    if (ui.skillsTab === "cards") endCards(true);
+    ui.skillsTab = "ws"; ui.wsEntry = e.id; ui.wsType = null;
+    if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); }
+  },
+  wsOpen: function (b) { ui.skillsTab = "ws"; ui.wsEntry = b.dataset.id; render(); window.scrollTo(0, 0); },
+  wsShowType: function (b) { ui.skillsTab = "ws"; ui.wsEntry = null; ui.wsType = b.dataset.w || null; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
+  wsBack: function () { ui.wsEntry = null; render(); window.scrollTo(0, 0); },
+  wsPick: function (b) {
+    var e = wsFind(ui.wsEntry); if (!e) return;
+    var f = b.dataset.f, v = b.dataset.v;
+    if (String(e.v[f]) === v) delete e.v[f]; else e.v[f] = v;
+    e.updatedAt = now(); saveP(); tap();
+    var y = window.scrollY; render(); window.scrollTo(0, y);
+  },
+  wsShare: function () {
+    var e = wsFind(ui.wsEntry); if (!e) return;
+    var d = wsDef(e.w), md = wsMarkdown(e);
+    navigator.share({ title: d.name + " · " + fmtDate(ymd(new Date(e.at))), text: md }).catch(function () {});
+  },
+  wsCopy: function () {
+    var e = wsFind(ui.wsEntry); if (!e) return;
+    openCopySheet("Copy for Notion", wsMarkdown(e), "Paste into a new page in your Worksheets database in Notion, or any page.");
+  },
+  wsDel: function () {
+    var e = wsFind(ui.wsEntry); if (!e) return;
+    ask("Delete this worksheet? This can’t be undone.", "Delete", function () { e.deleted = true; e.updatedAt = now(); e.v = {}; saveP(); ui.wsEntry = null; render(); toast("Deleted"); });
+  },
+  wsExportAll: function () {
+    var all = live(P.ws).filter(function (e) { return wsDef(e.w) && wsFilled(e); }).sort(function (a, b) { return a.at - b.at; });
+    if (!all.length) { toast("No filled-in worksheets yet"); return; }
+    shareOrDownload("toward-worksheets-" + ymd() + ".md", all.map(wsMarkdown).join("\n---\n\n"), "text/markdown");
+  },
+  privateExport: function () {
+    var data = JSON.stringify({ app: "toward-private", v: 1, exportedAt: new Date().toISOString(), scenes: P.scenes, why: P.why, ws: P.ws }, null, 2);
+    shareOrDownload("toward-private-" + ymd() + ".json", data, "application/json");
+  },
   courseEdit: function () { openCourseSheet(); },
   cMod: function (b) { ui.cmod = b.dataset.m; document.querySelectorAll("#cMod button").forEach(function (x) { x.setAttribute("aria-pressed", x === b); }); },
   cShift: function (b) {
@@ -1386,7 +1652,13 @@ document.addEventListener("change", function (e) {
   if (t.id === "importFile" && t.files && t.files[0]) importFile(t.files[0]);
   if (t.dataset.bind && t.hasAttribute("data-rerender")) { bindValue(t); save(); render(); }
 });
-document.addEventListener("input", function (e) { var t = e.target; if (t.id === "cStart") cWkLabel(); if (t.dataset.bind) { bindValue(t); saveSoon(); } });
+document.addEventListener("input", function (e) {
+  var t = e.target;
+  if (t.id === "cStart") cWkLabel();
+  if (t.dataset.wsf) { var we = wsFind(ui.wsEntry); if (we) { we.v[t.dataset.wsf] = t.value; we.updatedAt = now(); savePSoon(); } }
+  if (t.dataset.bind) { bindValue(t); saveSoon(); }
+});
+window.addEventListener("pagehide", function () { saveP(); });
 
 function bindValue(t) {
   var parts = t.dataset.bind.split("|"), kind = parts[0], id = parts[1], field = parts[2], val = t.value;
@@ -1402,11 +1674,29 @@ function importFile(file) {
   r.onload = function () {
     var inc;
     try { inc = JSON.parse(r.result); } catch (e) { toast("That file isn’t a How We Connect backup."); return; }
-    if (!inc || inc.app !== "how-we-connect") { toast("That file isn’t a How We Connect backup."); return; }
+    if (inc && inc.app === "toward-private") { mergeP(inc); saveP(); render(); return; }
+    if (!inc || inc.app !== "how-we-connect") { toast("That file isn’t a Toward backup."); return; }
     merge(inc); save(); render(); toast("Backup imported and merged");
   };
   r.onerror = function () { toast("Couldn’t read that file. Try exporting it again."); };
   r.readAsText(file);
+}
+/* A private file replaces your personal moments and notes, and merges worksheets. */
+function mergeP(inc) {
+  var nScenes = 0;
+  if (inc.scenes && typeof inc.scenes === "object") { P.scenes = inc.scenes; Object.keys(P.scenes).forEach(function (k) { nScenes += (P.scenes[k] || []).length; }); }
+  if (inc.why && typeof inc.why === "object") P.why = inc.why;
+  if (inc.pronouns && typeof inc.pronouns === "object") ["p1", "p2"].forEach(function (k) {
+    var n = k === "p1" ? 1 : 2, v = inc.pronouns[k];
+    if (!S.setup["pn" + n] && (v === "he" || v === "she" || v === "name")) { S.setup["pn" + n] = v; S.setup.updatedAt = now(); save(); }
+  });
+  var map = {}; P.ws.forEach(function (x) { map[x.id] = x; });
+  (Array.isArray(inc.ws) ? inc.ws : []).forEach(function (x) {
+    if (!x || !x.id) return;
+    if (!map[x.id] || (x.updatedAt || 0) > (map[x.id].updatedAt || 0)) map[x.id] = x;
+  });
+  P.ws = Object.keys(map).map(function (id) { return map[id]; });
+  toast("Private file added" + (nScenes ? ": " + nScenes + " personal moments" : ""));
 }
 function merge(inc) {
   if (!Array.isArray(inc.history)) inc.history = [];
@@ -1435,7 +1725,8 @@ function merge(inc) {
 /* ================= start ================= */
 /* Emergency reset: open the app's link with #reset at the end to erase this phone and start over. */
 function hardReset() {
-  try { localStorage.removeItem(KEY); } catch (e) {}
+  try { localStorage.removeItem(KEY); localStorage.removeItem(PKEY); } catch (e) {}
+  P = { scenes: {}, why: {}, ws: [], prefs: {} };
   S = BLANK(); ui.run = null; ui.justDone = null; ui.session = null;
   history.replaceState(null, "", "#setup");
 }
