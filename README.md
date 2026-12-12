@@ -8,7 +8,7 @@ It has five parts:
 - **Log:** quick notes through the week, like something good, a bid, hitting the loop, a repair, a hard moment, or a skill practice.
 - **Sessions:** notes from each therapy session, plus follow-ups with an owner.
 - **Us:** a two-minute attachment check-in for each partner, a history chart to see change over time, everyday moments from both sides, and small weekly moves.
-- **Skills:** a pocket mindfulness coach (DBT Module 1). Each skill has a timed "Try it now" practice, and flashcards are timed too. Every practice is logged with how long it took, what you noticed, and how helpful it was.
+- **Skills:** a pocket DBT coach that follows the TheraHive course: Mindfulness, Distress Tolerance, Emotion Regulation, and Interpersonal Effectiveness, organized by week. "This week" shows what TheraHive is teaching now and moves forward every 7 days. Each skill has its steps, a timed "Try it now" practice, and a deck of flashcards per module. Every practice is logged with how long it took, what you noticed, and how helpful it was.
 
 ## Install it on your phone
 
@@ -31,6 +31,14 @@ Everything is saved on the device you use. Nothing is sent anywhere, and the cod
 - **Weekly summary:** on Prep (or in Settings), tap **Copy for Notion** and paste into a new row of the Weekly check-ins database. The top lines match the database columns.
 - **Practice log:** on Skills, then History, tap **Export CSV for Notion**. In Notion on a computer, open the Practice Log database, click the ••• menu, choose **Merge with CSV**, and pick the file. Each practice becomes a row with skill, date, minutes, helpfulness, and notes. Merge only new entries, or Notion will add duplicates.
 
+## Links straight to a skill
+
+- `#skills/week` opens this week's TheraHive skill, like `https://xanriks.github.io/toward/#skills/week`
+- `#skills/dearman` opens one skill by its id (ids are in `content.js`)
+- `#skills/cards` opens the flashcards
+
+On iPhone, links open in Safari, not in the Home Screen app. The skill shows up either way, but practice should be logged in the Home Screen app so it's saved to your history.
+
 ## Starting over
 
 Tap the gear, then **Erase and start over**. If the app won't open properly, add `#reset` to the end of the link and confirm.
@@ -41,7 +49,7 @@ Upload changed files with **Add file**, then **Upload files**, and commit. GitHu
 
 ## Changing the app
 
-- **Words:** all scenarios, check-in statements, styles, log categories, skills, and flashcards live in `content.js`.
+- **Words:** all scenarios, check-in statements, styles, log categories, skills, and flashcards live in `content.js`. Skills follow the TheraHive Pocket Guide and syllabus. When TheraHive changes, update `DBT_SKILLS` there.
 - **Look:** base styles are in `styles.css`. App-feel styles (safe areas, translucent bars, press states) are in `native.css`.
 
 ## A note on the check-in

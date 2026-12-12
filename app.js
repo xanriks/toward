@@ -1,4 +1,4 @@
-/* How We Connect: app logic. Vanilla JS, no build step.
+/* Toward: app logic. Vanilla JS, no build step.
    All data is stored in this browser (localStorage) on this device only. */
 (function () {
 "use strict";
@@ -16,7 +16,8 @@ var BLANK = function () {
     log: [],              // {id, at, who, tag, text, flag, updatedAt, deleted}
     prep: { p1: {}, p2: {}, updatedAt: 0 },
     nextSession: "",
-    history: []           // every check-in: {id, who, a, v, at}
+    history: [],          // every check-in: {id, who, a, v, at}
+    course: { mod: "ie", start: "2026-12-05", updatedAt: 0 } // TheraHive: current module and the date of its week 1 class
   };
 };
 var S = BLANK();
@@ -26,6 +27,7 @@ try {
   if (raw) { var o = JSON.parse(raw); if (o && typeof o === "object") S = Object.assign(BLANK(), o); }
 } catch (e) { storageOk = false; }
 ["sessions", "followups", "log"].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; });
+if (!S.course || typeof S.course !== "object" || !S.course.mod) S.course = BLANK().course;
 if (!Array.isArray(S.history)) {
   S.history = [];
   ["p1", "p2"].forEach(function (k) {
@@ -95,19 +97,21 @@ function sinceTs() {
 /* ================= router ================= */
 var VIEWS = ["prep", "log", "sessions", "connect", "skills", "settings", "setup"];
 function setView(v, push) {
+  if (typeof v === "string" && v.indexOf("skills/") === 0) { openDeep(v.slice(7)); v = "skills"; }
   if (VIEWS.indexOf(v) < 0) v = "prep";
-  if (!S.setup.p1 || !S.setup.p2) v = "setup";
+  var ready = !!(S.setup.p1 && S.setup.p2);
+  if (!ready && !(v === "skills" && ui.deep)) v = "setup";
   if (ui.view === "skills" && v !== "skills" && ui.cards) endCards(true);
   ui.view = v;
   if (push !== false && location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
   document.querySelectorAll("[data-act=nav]").forEach(function (b) {
     if (b.dataset.v === v) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
-  document.querySelector("nav.bottom").classList.toggle("hidden", v === "setup");
-  var g = document.getElementById("gear"); if (g) g.classList.toggle("hidden", v === "setup");
+  document.querySelector("nav.bottom").classList.toggle("hidden", v === "setup" || !ready);
+  var g = document.getElementById("gear"); if (g) g.classList.toggle("hidden", v === "setup" || !ready);
   render(); window.scrollTo(0, 0);
 }
-window.addEventListener("hashchange", function () { var v = location.hash.slice(1); if (v && v !== "reset" && v !== ui.view) setView(v, false); });
+window.addEventListener("hashchange", function () { var v = location.hash.slice(1); if (v && v !== "reset" && (v !== ui.view || v.indexOf("skills/") === 0)) setView(v, v.indexOf("skills/") === 0 ? true : false); });
 
 var lastRendered = null;
 function render() {
@@ -115,7 +119,7 @@ function render() {
   var fn = { prep: vPrep, log: vLog, sessions: vSessions, connect: vConnect, skills: vSkills, settings: vSettings, setup: vSetup }[ui.view];
   stopSkillTimer();
   el.innerHTML = fn();
-  var key = ui.view + "|" + (ui.session || "") + "|" + ui.connect + "|" + ui.skillsTab + "|" + ui.skill;
+  var key = ui.view + "|" + (ui.session || "") + "|" + ui.connect + "|" + ui.skillsTab + "|" + ui.skill + "|" + ui.mod;
   if (key !== lastRendered) { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); lastRendered = key; }
   after();
 }
@@ -221,6 +225,7 @@ function vPrep() {
     '<div class="panel stack tight"><h2>Since ' + (ls ? 'last session' : 'last week') + '</h2>' +
       (entries.length ? '<p>' + entries.length + ' log ' + (entries.length === 1 ? 'entry' : 'entries') + (countLine ? ': ' + esc(countLine) : '') + '.</p>' : '<p class="small">No log entries yet. Add moments as they happen on the Log tab.</p>') +
       (function () { var pr = entries.filter(function (x) { return x.tag === "practice"; }); return pr.length ? '<p>Skills practice: <strong>' + practiceMinutes(pr) + ' min</strong> across ' + pr.length + ' practice' + (pr.length === 1 ? '' : 's') + '.</p>' : ''; })() +
+      (function () { var ws = weekSkills(); return ws.length ? '<p>TheraHive this week: ' + ws.map(function (k) { return '<button class="link" data-act="openSkill" data-i="' + skillIdx(k.id) + '">' + esc(k.name) + '</button>'; }).join(", ") + '</p>' : ''; })() +
       (flagged.length ? '<h3 style="margin-top:8px">To bring up</h3>' + flagged.map(logItem).join("") : '') +
       (entries.length > flagged.length ? '<button class="link" data-act="nav" data-v="log" style="align-self:flex-start">See everything in the log</button>' : '') +
     '</div>' +
@@ -762,7 +767,43 @@ function ask(msg, okLabel, onOk, onCancel) {
   w.querySelector("[data-ask=no]").focus();
 }
 
-/* ================= skills (mindfulness coach) ================= */
+/* ================= skills (DBT coach, following the TheraHive course) ================= */
+function skillIdx(id) {
+  id = SKILL_ALIASES[id] || id;
+  for (var i = 0; i < DBT_SKILLS.length; i++) if (DBT_SKILLS[i].id === id) return i;
+  return -1;
+}
+function modOf(id) { return DBT_MODULES.filter(function (m) { return m.id === id; })[0] || DBT_MODULES[0]; }
+function weekFrom(start) {
+  if (!start) return 1;
+  var days = Math.round((parseYmd(ymd()) - parseYmd(start)) / 86400000);
+  return Math.floor(days / 7) + 1;
+}
+function courseWeek() { return weekFrom(S.course.start); }
+/* Skills for the current course week (week 1 if the module hasn't started yet). */
+function weekSkills() {
+  var w = Math.max(1, courseWeek());
+  return DBT_SKILLS.filter(function (s) { return s.mod === S.course.mod && s.wk === w; });
+}
+function curDeck() {
+  if (ui.deck) return ui.deck;
+  var m = S.course.mod === "mind" ? "concepts" : S.course.mod;
+  return DBT_CARDS[m] ? m : "concepts";
+}
+function deckName(id) { var d = DBT_DECKS.filter(function (x) { return x.id === id; })[0]; return d ? d.name : "Mindfulness"; }
+/* Deep links: #skills/<skill id>, #skills/week (this week's skill), #skills/cards */
+function openDeep(sub) {
+  ui.deep = true; ui.skillsTab = "skills"; ui.skill = null;
+  if (sub === "cards") { ui.skillsTab = "cards"; return; }
+  if (sub === "week") {
+    ui.mod = S.course.mod;
+    var ws = weekSkills().filter(function (k) { return !/-(intro|block|goals)$/.test(k.id); });
+    if (ws.length === 1) ui.skill = skillIdx(ws[0].id);
+    return;
+  }
+  var i = skillIdx(sub);
+  if (i >= 0) { ui.skill = i; ui.mod = DBT_SKILLS[i].mod; }
+}
 /* Timed practice: the timer is based on clock time, so it stays right if the phone locks or the app goes to the background. */
 var TARGETS = [60, 180, 300, 600];
 var ticker = null, wakeLock = null, audioCtx = null;
@@ -772,11 +813,11 @@ function fmtClock(sec) { sec = Math.max(0, Math.round(sec)); return Math.floor(s
 function fmtMin(sec) { var m = sec / 60; return m < 1 ? Math.max(1, Math.round(sec)) + " sec" : (Math.round(m * 2) / 2).toString().replace(/\.0$/, "") + " min"; }
 function practices(since) { return live(S.log).filter(function (x) { return x.tag === "practice" && x.at >= (since || 0); }); }
 function practiceName(x) {
-  if (x.kind === "cards") return "Flashcards: " + (x.deck === "life" ? "Real life" : "Concepts");
-  var s = DBT_SKILLS.filter(function (k) { return k.id === x.skill; })[0];
-  return s ? s.name : "Skill practice";
+  if (x.kind === "cards") return "Flashcards: " + deckName(x.deck);
+  var i = skillIdx(x.skill);
+  return i >= 0 ? DBT_SKILLS[i].name : "Skill practice";
 }
-function practiceCount(id) { return practices(now() - 7 * 24 * 3600 * 1000).filter(function (x) { return x.skill === id; }).length; }
+function practiceCount(id) { return practices(now() - 7 * 24 * 3600 * 1000).filter(function (x) { return (SKILL_ALIASES[x.skill] || x.skill) === id; }).length; }
 function practiceMinutes(list) { return Math.round(list.reduce(function (t, x) { return t + (x.seconds || 0); }, 0) / 60); }
 
 function chime() {
@@ -841,17 +882,46 @@ function vSkills() {
     '<div class="seg"><button data-act="skillsTab" data-t="skills" aria-pressed="' + (t === "skills") + '">Skills</button><button data-act="skillsTab" data-t="cards" aria-pressed="' + (t === "cards") + '">Flashcards</button><button data-act="skillsTab" data-t="history" aria-pressed="' + (t === "history") + '">History</button></div>' +
     body + '</div>';
 }
+function skillCard(s, i) {
+  var n = practiceCount(s.id);
+  return '<button class="cardbtn skillcard" data-act="openSkill" data-i="' + i + '"><span class="tile" aria-hidden="true">' + s.ic + '</span>' +
+    '<span class="grow"><span style="font-weight:700">' + esc(s.name) + '</span><span class="clamp">' + esc(s.one) + '</span>' +
+    (n ? '<span class="tag flag" style="align-self:flex-start">Practiced ' + n + '× this week</span>' : '') + '</span></button>';
+}
+function browserNote() {
+  if (!ui.deep || isStandalone) return '';
+  return '<div class="banner small">You opened this in the browser. Read and practice here, then log it in the Toward app on your Home Screen so it saves to your history.' +
+    (S.setup.p1 && S.setup.p2 ? '' : ' (This browser copy isn’t set up.)') + '</div>';
+}
+function thisWeekCard() {
+  var cm = modOf(S.course.mod), cw = courseWeek(), ws = weekSkills();
+  var head = cw < 1 ? cm.name + ' · starts ' + fmtDate(S.course.start) : cw > cm.weeks ? cm.name + ' · finished' : cm.name + ' · Week ' + cw + ' of ' + cm.weeks;
+  var body = cw > cm.weeks ? '<p>That module is done. Tap Change to pick your next one.</p>' :
+    ws.length ? '<div class="stack tight">' + ws.map(function (k) { return skillCard(k, skillIdx(k.id)); }).join("") + '</div>' : '<p class="small">Nothing listed for this week.</p>';
+  return '<div class="panel thisweek stack tight"><div class="between"><span class="small" style="font-weight:700">This week in TheraHive</span><button class="link" data-act="courseEdit">Change</button></div>' +
+    '<h2>' + esc(head) + '</h2>' + body + '</div>';
+}
 function vSkillList() {
   var wk = practices(now() - 7 * 24 * 3600 * 1000);
-  var html = '<div class="stack tight"><h1>Mindfulness skills</h1><p class="lead">Your pocket coach. One skill a week, starting with Wise Mind. On a busy day, one minute of “Try it now” is the whole practice.</p></div>' +
-    (wk.length ? '<button class="cardbtn" data-act="skillsTab" data-t="history"><span style="font-weight:700">This week: ' + practiceMinutes(wk) + ' min across ' + wk.length + ' practice' + (wk.length === 1 ? '' : 's') + '</span><span class="small">See your history</span></button>' : '');
-  var last = "";
+  var m = ui.mod || S.course.mod, mod = modOf(m), cw = courseWeek();
+  var html = browserNote() + '<div class="stack tight"><h1>DBT skills</h1><p class="lead">Your pocket coach for the TheraHive course. On a busy day, one minute of “Try it now” is the whole practice.</p></div>' +
+    thisWeekCard() +
+    (wk.length ? '<button class="cardbtn" data-act="skillsTab" data-t="history"><span style="font-weight:700">This week: ' + practiceMinutes(wk) + ' min across ' + wk.length + ' practice' + (wk.length === 1 ? '' : 's') + '</span><span class="small">See your history</span></button>' : '') +
+    '<div class="modtabs" role="group" aria-label="Module">' + DBT_MODULES.map(function (d) {
+      return '<button class="chip" data-act="mod" data-m="' + d.id + '" aria-pressed="' + (d.id === m) + '"><span aria-hidden="true">' + d.ic + '</span> ' + esc(d.short) + '</button>';
+    }).join("") + '</div>' +
+    '<div class="stack tight"><h2>' + esc(mod.name) + '</h2><p class="small">' + esc(mod.one) + '</p></div>';
+  var last = null;
   DBT_SKILLS.forEach(function (s, i) {
-    if (s.g !== last) { if (last) html += '</div>'; html += '<h3 class="grouplab">' + esc(s.g) + '</h3><div class="skillgrid">'; last = s.g; }
-    var n = practiceCount(s.id);
-    html += '<button class="cardbtn skillcard" data-act="openSkill" data-i="' + i + '"><span class="tile" aria-hidden="true">' + s.ic + '</span>' +
-      '<span class="grow"><span style="font-weight:700">' + esc(s.name) + '</span><span class="clamp">' + esc(s.one) + '</span>' +
-      (n ? '<span class="tag flag" style="align-self:flex-start">Practiced ' + n + '× this week</span>' : '') + '</span></button>';
+    if (s.mod !== m) return;
+    var grp = s.wk ? "w" + s.wk : "x" + s.g;
+    if (grp !== last) {
+      if (last) html += '</div>';
+      var now_ = s.wk && m === S.course.mod && s.wk === cw;
+      html += '<h3 class="grouplab">' + (s.wk ? 'Week ' + s.wk : esc(s.g)) + (now_ ? ' <span class="tag flag">This week</span>' : '') + '</h3><div class="skillgrid">';
+      last = grp;
+    }
+    html += skillCard(s, i);
   });
   return html + '</div>' + vSkillsHow();
 }
@@ -872,31 +942,59 @@ function timerBlock(i) {
     '<button class="btn" data-act="startPractice" data-i="' + i + '">Start</button>';
 }
 function vSkill(i) {
-  var s = DBT_SKILLS[i], prev = DBT_SKILLS[i - 1], next = DBT_SKILLS[i + 1];
+  var s = DBT_SKILLS[i], mod = modOf(s.mod);
+  var same = []; DBT_SKILLS.forEach(function (k, j) { if (k.mod === s.mod) same.push(j); });
+  var at = same.indexOf(i), pi = at > 0 ? same[at - 1] : null, ni = at < same.length - 1 ? same[at + 1] : null;
   var n = practiceCount(s.id);
-  return '<button class="link" data-act="skillBack" style="align-self:flex-start">← All skills</button>' +
-    '<div class="skilltop"><span class="tile big" aria-hidden="true">' + s.ic + '</span><div><p class="small" style="font-weight:700">' + esc(s.g) + '</p><h1>' + esc(s.name) + '</h1></div></div>' +
+  var h2 = function (t) { return '<h2 style="font-size:19px">' + t + '</h2>'; };
+  return browserNote() + '<button class="link" data-act="skillBack" style="align-self:flex-start">← All skills</button>' +
+    '<div class="skilltop"><span class="tile big" aria-hidden="true">' + s.ic + '</span><div><p class="small" style="font-weight:700">' + esc(mod.name) + (s.wk ? ' · Week ' + s.wk : '') + '</p><h1>' + esc(s.name) + '</h1></div></div>' +
     '<p class="lead" style="color:var(--ink)">' + esc(s.one) + '</p>' +
     (s.states ? '<div class="minds"><div><strong>Reasonable</strong><span>Cool, logic only</span></div><div class="wise"><strong>Wise</strong><span>Both</span></div><div><strong>Emotion</strong><span>Hot, urges</span></div></div>' : '') +
-    '<div class="panel try stack tight"><h2 style="font-size:19px">Try it now</h2><p>' + esc(s.tryit) + '</p>' + timerBlock(i) + '</div>' +
-    '<div class="panel stack tight"><h2 style="font-size:19px">Why it helps</h2><p>' + esc(s.why) + '</p></div>' +
-    '<div class="panel stack tight"><h2 style="font-size:19px">Practice ideas</h2><ul class="ideas">' + s.ideas.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join("") + '</ul></div>' +
-    '<div class="panel stack tight"><h2 style="font-size:19px">Self-check</h2><p style="font-family:Literata,Georgia,serif;font-size:18px">' + esc(s.check) + '</p></div>' +
+    (s.steps ? '<div class="panel stack tight">' + h2("The steps") + '<div class="steps">' + s.steps.map(function (st) {
+      return '<div class="step"><span class="key" aria-hidden="true">' + esc(st[0]) + '</span><div><strong>' + esc(st[1]) + '</strong><p>' + esc(st[2]) + '</p></div></div>';
+    }).join("") + '</div></div>' : '') +
+    (s.how ? '<div class="panel stack tight">' + h2(s.steps ? "Also" : "How to do it") + '<ol class="ideas">' + s.how.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join("") + '</ol></div>' : '') +
+    (s.script ? '<div class="panel stack tight">' + h2("Example") + '<p class="script">' + esc(s.script).replace(/\n/g, "<br>") + '</p></div>' : '') +
+    (s.caution ? '<p class="caution">' + esc(s.caution) + '</p>' : '') +
+    '<div class="panel try stack tight">' + h2("Try it now") + '<p>' + esc(s.tryit) + '</p>' + timerBlock(i) + '</div>' +
+    '<div class="panel stack tight">' + h2("Why it helps") + '<p>' + esc(s.why) + '</p></div>' +
+    '<div class="panel stack tight">' + h2("Practice ideas") + '<ul class="ideas">' + s.ideas.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join("") + '</ul></div>' +
+    '<div class="panel stack tight">' + h2("Self-check") + '<p style="font-family:Literata,Georgia,serif;font-size:18px">' + esc(s.check) + '</p></div>' +
     '<button class="btn ghost" data-act="logPractice" data-i="' + i + '">Already practiced? Log it without the timer</button>' +
     (n ? '<p class="small" style="text-align:center">Practiced ' + n + '× in the past week</p>' : '') +
-    '<p class="small">Original: ' + esc(s.src) + '</p>' +
-    '<div class="row">' + (prev ? '<button class="btn ghost" data-act="openSkill" data-i="' + (i - 1) + '">← ' + esc(prev.name) + '</button>' : '<span></span>') +
-      (next ? '<button class="btn ghost" data-act="openSkill" data-i="' + (i + 1) + '">' + esc(next.name) + ' →</button>' : '<span></span>') + '</div>';
+    '<p class="small">Source: ' + esc(s.src) + '</p>' +
+    '<div class="row">' + (pi != null ? '<button class="btn ghost" data-act="openSkill" data-i="' + pi + '">← ' + esc(DBT_SKILLS[pi].name) + '</button>' : '<span></span>') +
+      (ni != null ? '<button class="btn ghost" data-act="openSkill" data-i="' + ni + '">' + esc(DBT_SKILLS[ni].name) + ' →</button>' : '<span></span>') + '</div>';
+}
+
+/* Where you are in the TheraHive course */
+function openCourseSheet() {
+  ui.cmod = S.course.mod;
+  sheet('<h2>Where are you in TheraHive?</h2>' +
+    '<div><p style="font-weight:700;margin-bottom:8px">Module</p><div class="chips" id="cMod">' + DBT_MODULES.map(function (m) {
+      return '<button class="chip" data-act="cMod" data-m="' + m.id + '" aria-pressed="' + (m.id === ui.cmod) + '">' + m.ic + ' ' + esc(m.name) + '</button>';
+    }).join("") + '</div></div>' +
+    '<div><label for="cStart">Week 1 class was on</label><input type="date" id="cStart" value="' + esc(S.course.start) + '"></div>' +
+    '<div class="row"><button class="btn ghost" data-act="cShift" data-d="7">← Back a week</button><button class="btn ghost" data-act="cShift" data-d="-7">Ahead a week →</button></div>' +
+    '<p class="small">The week moves forward every 7 days from that date. Today that’s <strong id="cWk">week ' + courseWeek() + '</strong>.</p>' +
+    '<button class="btn" data-act="courseSave">Save</button>' +
+    '<button class="btn ghost" data-sheet="close">Cancel</button>');
+}
+function cWkLabel() {
+  var el = $("cWk"), inp = $("cStart"); if (!el || !inp) return;
+  var w = weekFrom(inp.value);
+  el.textContent = w < 1 ? "before week 1" : "week " + w;
 }
 
 /* Flashcards: a session starts when you open the deck and is timed until you finish or leave */
 function deckOrder() {
-  var d = ui.deck || "concepts";
+  var d = curDeck();
   if (!ui.order || ui.order.length !== DBT_CARDS[d].length) ui.order = DBT_CARDS[d].map(function (_, i) { return i; });
   return ui.order;
 }
 function cardSession() {
-  if (!ui.cards) ui.cards = { start: now(), seen: {}, deck: ui.deck || "concepts" };
+  if (!ui.cards) ui.cards = { start: now(), seen: {}, deck: curDeck() };
   return ui.cards;
 }
 function endCards(auto) {
@@ -913,13 +1011,12 @@ function endCards(auto) {
   openPracticeSheet({ kind: "cards", deck: c.deck, skill: "cards-" + c.deck, seconds: secs, cards: n, at: c.start });
 }
 function vCards() {
-  var d = ui.deck || "concepts", order = deckOrder(), pos = Math.min(ui.pos || 0, order.length - 1);
+  var d = curDeck(), order = deckOrder(), pos = Math.min(ui.pos || 0, order.length - 1);
   var c = DBT_CARDS[d][order[pos]], sess = cardSession();
   sess.deck = d; sess.seen[d + order[pos]] = 1;
   var n = Object.keys(sess.seen).length;
   var br = function (s) { return esc(s).replace(/\n/g, "<br>"); };
-  return '<div class="chips"><button class="chip" data-act="deck" data-d="concepts" aria-pressed="' + (d === "concepts") + '">Concepts (' + DBT_CARDS.concepts.length + ')</button>' +
-      '<button class="chip" data-act="deck" data-d="life" aria-pressed="' + (d === "life") + '">Real life (' + DBT_CARDS.life.length + ')</button></div>' +
+  return '<div class="chips">' + DBT_DECKS.map(function (k) { return '<button class="chip" data-act="deck" data-d="' + k.id + '" aria-pressed="' + (d === k.id) + '">' + esc(k.name) + ' (' + DBT_CARDS[k.id].length + ')</button>'; }).join("") + '</div>' +
     '<button class="flip' + (ui.flipped ? ' on' : '') + '" data-act="flip" aria-label="Flip card"><span class="inner">' +
       '<span class="face"><span class="lab">' + (d === "life" ? "Which skill?" : "Question") + '</span><span class="fq">' + br(c[0]) + '</span><span class="hint">Tap to flip</span></span>' +
       '<span class="face back"><span class="lab">Answer</span><span class="fq">' + br(c[1]) + '</span><span class="hint">Tap to flip back</span></span>' +
@@ -958,12 +1055,13 @@ function vPracticeHistory() {
 }
 function vSkillsHow() {
   return '<div class="panel stack"><h2>How to use this</h2><ol class="ideas">' +
-    '<li><strong>Skills:</strong> tap any card to open it. Go in order, one skill a week, starting with Wise Mind.</li>' +
+    '<li><strong>This week</strong> shows the skill TheraHive is teaching now. It moves forward on its own every 7 days. Tap Change if you’re ahead or behind.</li>' +
+    '<li><strong>Modules:</strong> tap a module to see all its skills by week. The steps, examples, and order follow the TheraHive course.</li>' +
     '<li><strong>Start with “Try it now.”</strong> Pick a length, tap Start, and do it. On a busy day, one minute is the whole practice, and it counts.</li>' +
     '<li><strong>Finish and log</strong> saves how long you practiced, plus a line on what you noticed and how helpful it was.</li>' +
-    '<li><strong>Flashcards:</strong> tap a card to flip it. Concepts builds vocabulary. Real life asks which skill fits a moment. Your time is tracked too.</li>' +
+    '<li><strong>Flashcards:</strong> tap a card to flip it. There’s a deck for each module, plus Real life, which asks which skill fits a moment. Your time is tracked too.</li>' +
     '<li><strong>History</strong> shows your minutes by skill and sends your practice to Notion.</li>' +
-    '<li><strong>Want the original?</strong> Each skill lists its handout and PDF page.</li>' +
+    '<li><strong>Source:</strong> each skill shows where it comes from in the TheraHive course.</li>' +
     '</ol><p class="small">For anyone reading: these are personal learning notes, written in my own words. Nothing here is for you to do.</p></div>';
 }
 
@@ -1080,6 +1178,14 @@ function shareOrDownload(filename, text, type) {
     '.hbar .ht{height:10px;background:var(--sunk);border-radius:99px;overflow:hidden}.hbar .ht i{display:block;height:100%;background:var(--b);border-radius:99px}' +
     '.hbar .hv{font-variant-numeric:tabular-nums;color:var(--muted);font-size:14px}' +
     '.activepill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(72px + env(safe-area-inset-bottom,0px));z-index:6;border:0;border-radius:999px;background:var(--b);color:var(--surface);font-weight:700;font-size:15px;padding:10px 18px;min-height:44px;box-shadow:0 4px 14px rgba(20,20,40,.25);cursor:pointer;font-variant-numeric:tabular-nums}' +
+    '.modtabs{display:flex;gap:8px;overflow-x:auto;margin:0 -2px;padding:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}.modtabs::-webkit-scrollbar{display:none}.modtabs .chip{flex:none;white-space:nowrap}' +
+    '.thisweek{background:var(--a-soft)}.thisweek h2{font-size:20px}.thisweek .cardbtn{background:var(--surface)}' +
+    '.steps{display:flex;flex-direction:column;gap:12px}.step{display:flex;gap:12px;align-items:flex-start}' +
+    '.step .key{flex:none;min-width:40px;height:40px;padding:0 6px;border-radius:12px;background:var(--a-soft);color:var(--a);display:grid;place-items:center;font-family:Literata,Georgia,serif;font-weight:600;font-size:20px}' +
+    '.step p{margin:2px 0 0;color:var(--muted)}' +
+    '.script{font-family:Literata,Georgia,serif;font-size:17px;line-height:1.55;background:var(--sunk);border-radius:12px;padding:14px 16px;margin:0}' +
+    '.caution{background:var(--b-soft);border-radius:12px;padding:12px 14px;font-size:15px;margin:0}' +
+    '.banner{background:var(--b-soft);border-radius:12px;padding:12px 14px}' +
     '@media (prefers-reduced-motion:reduce){.flip .inner{transition:none}#ringArc{transition:none}}';
   var el = document.createElement("style"); el.textContent = css; document.head.appendChild(el);
 })();
@@ -1203,6 +1309,19 @@ var A = {
   skillsTab: function (b) { if ((ui.skillsTab || "skills") === "cards" && b.dataset.t !== "cards") endCards(true); ui.skillsTab = b.dataset.t; if (b.dataset.t === "skills") ui.skill = null; render(); window.scrollTo(0, 0); },
   openSkill: function (b) { if (ui.skillsTab === "cards") endCards(true); ui.skillsTab = "skills"; ui.skill = +b.dataset.i; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
   skillBack: function () { ui.skill = null; render(); window.scrollTo(0, 0); },
+  mod: function (b) { ui.mod = b.dataset.m; render(); },
+  courseEdit: function () { openCourseSheet(); },
+  cMod: function (b) { ui.cmod = b.dataset.m; document.querySelectorAll("#cMod button").forEach(function (x) { x.setAttribute("aria-pressed", x === b); }); },
+  cShift: function (b) {
+    var inp = $("cStart"); if (!inp) return;
+    var d = parseYmd(inp.value || ymd()); d.setDate(d.getDate() + (+b.dataset.d)); inp.value = ymd(d); cWkLabel();
+  },
+  courseSave: function () {
+    var v = ($("cStart") || {}).value;
+    S.course = { mod: ui.cmod || S.course.mod, start: v || S.course.start, updatedAt: now() };
+    ui.mod = S.course.mod; ui.deck = null; ui.order = null; ui.pos = 0;
+    save(); var w = document.querySelector(".sheetwrap"); if (w) w.remove(); render(); toast("Saved");
+  },
   target: function (b) { ui.target = +b.dataset.s; render(); },
   startPractice: function (b) { startPractice(+b.dataset.i); },
   finishPractice: function () { finishPractice(); },
@@ -1267,7 +1386,7 @@ document.addEventListener("change", function (e) {
   if (t.id === "importFile" && t.files && t.files[0]) importFile(t.files[0]);
   if (t.dataset.bind && t.hasAttribute("data-rerender")) { bindValue(t); save(); render(); }
 });
-document.addEventListener("input", function (e) { var t = e.target; if (t.dataset.bind) { bindValue(t); saveSoon(); } });
+document.addEventListener("input", function (e) { var t = e.target; if (t.id === "cStart") cWkLabel(); if (t.dataset.bind) { bindValue(t); saveSoon(); } });
 
 function bindValue(t) {
   var parts = t.dataset.bind.split("|"), kind = parts[0], id = parts[1], field = parts[2], val = t.value;
@@ -1307,6 +1426,7 @@ function merge(inc) {
   if (inc.prep && (inc.prep.updatedAt || 0) > (S.prep.updatedAt || 0)) S.prep = inc.prep;
   if (inc.checks) Object.keys(inc.checks).forEach(function (k) { if (inc.checks[k]) S.checks[k] = true; });
   if (!S.nextSession && inc.nextSession) S.nextSession = inc.nextSession;
+  if (inc.course && inc.course.mod && (inc.course.updatedAt || 0) > (S.course.updatedAt || 0)) S.course = inc.course;
   if (inc.setup) {
     ["p1", "p2", "therapist"].forEach(function (k) { if (!S.setup[k] && inc.setup[k]) S.setup[k] = inc.setup[k]; });
   }
@@ -1319,6 +1439,7 @@ function hardReset() {
   S = BLANK(); ui.run = null; ui.justDone = null; ui.session = null;
   history.replaceState(null, "", "#setup");
 }
+if (S.active) { var ai = skillIdx(S.active.skill); if (ai < 0) S.active = null; else S.active.i = ai; }
 if (S.active) startTicker();
 document.addEventListener("visibilitychange", function () {
   if (document.visibilityState === "hidden" && ui.cards) { endCards(true); }
