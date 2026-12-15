@@ -3,7 +3,7 @@
   "name": "Toward",
   "short_name": "Toward",
   "description": "A private companion for couples in therapy.",
-  "start_url": "./#prep",
+  "start_url": "./#skills",
   "scope": "./",
   "display": "standalone",
   "display_override": ["standalone"],

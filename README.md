@@ -8,7 +8,7 @@ It has five parts:
 - **Log:** quick notes through the week, like something good, a bid, hitting the loop, a repair, a hard moment, or a skill practice.
 - **Sessions:** notes from each therapy session, plus follow-ups with an owner.
 - **Us:** a two-minute attachment check-in for each partner, a history chart to see change over time, everyday moments from both sides, and small weekly moves.
-- **Skills:** a pocket DBT coach that follows the TheraHive course: Mindfulness, Distress Tolerance, Emotion Regulation, and Interpersonal Effectiveness, organized by week. "This week" shows what TheraHive is teaching now and moves forward every 7 days. Each skill has its steps, a timed "Try it now" practice, and a deck of flashcards per module. Every practice is logged with how long it took, what you noticed, and how helpful it was.
+- **Skills** (far left, and where the app opens): a pocket DBT coach that follows the TheraHive course: Mindfulness, Distress Tolerance, Emotion Regulation, and Interpersonal Effectiveness, organized by week. "This week" shows what TheraHive is teaching now. Add the week 1 date (Skills, This week, Change) and it moves forward every 7 days; until then it shows a week 1 preview. Each skill has its steps, a timed "Try it now" practice, and a deck of flashcards per module. Every practice is logged with how long it took, what you noticed, and how helpful it was.
 
 ## Install it on your phone
 

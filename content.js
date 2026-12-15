@@ -1056,3 +1056,22 @@ var DBT_WORKSHEETS = [
 
 /* How the skills refer to each partner, keyed by lowercase first name ("he", "she", or "name"). */
 var DEFAULT_PRONOUNS = { "rick":"he", "jenn":"she", "jen":"she" };
+
+/* Extra search words for each skill (feelings, situations, plain-language names). */
+var SKILL_KEYWORDS = {
+  "wise":"breathe breathing intuition decide calm center", "observe":"notice urge surfing urges body sensations", "describe":"facts label story camera assume",
+  "participate":"join in present play fun connection", "nonjudge":"judgment judging should shame self criticism", "onemind":"focus distracted multitask attention listen listening",
+  "effective":"goal works right fair winning argue", "loving":"compassion kindness metta self compassion gentle", "doing":"being busy task mode present",
+  "dt-intro":"crisis survival flooded emergency", "stop":"pause freeze react reactive text texting walk out", "tip":"cold water ice breathing exercise panic flooded calm down heart rate",
+  "proscons":"pros cons decision urge decide", "accepts":"distract distraction busy activities", "soothe":"comfort calm senses self care",
+  "improve":"imagery meaning prayer relaxation vacation encouragement hard time", "radical":"accept acceptance let go past reality", "turning":"accept again choose acceptance",
+  "halfsmile":"willing hands face body posture", "willing":"willfulness stubborn dig in refusing", "mthoughts":"thoughts rumination overthinking spiral night",
+  "er-intro":"emotions feelings model chain function why", "nameemo":"feelings label name emotion words", "facts":"assume assumption story interpretation threat reality",
+  "opposite":"urge anger angry fear scared shame sad sadness avoid chase withdraw", "problem":"solve solution fix plan", "posshort":"pleasant fun joy good moments",
+  "poslong":"values goals life worth living", "mastery":"confidence accomplish capable", "copeahead":"rehearse prepare plan upcoming conversation",
+  "please":"sleep eat eating food exercise meds medication substances alcohol tired hungry body", "memotion":"feelings emotion body wave allow",
+  "ie-block":"obstacles stuck getting in the way", "ie-goals":"objective relationship self respect priorities goals", "dearman":"ask asking request say no assertive boundary script dear man",
+  "give":"relationship gentle listen interested validate easy", "validate":"validation understand listen empathy agree", "recover":"dismissed invalidated misunderstood brushed off hurt",
+  "selfval":"reassurance self validation validate myself", "fast":"self respect apologize apology sorry boundaries values honest", "dime":"dime game how firmly intensity factors ask say no",
+  "dialectics":"both and middle path black and white all or nothing", "behavior":"reinforce reinforcement reward pattern habit", "trouble":"didnt work fix troubleshoot failed"
+};

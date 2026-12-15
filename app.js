@@ -17,7 +17,7 @@ var BLANK = function () {
     prep: { p1: {}, p2: {}, updatedAt: 0 },
     nextSession: "",
     history: [],          // every check-in: {id, who, a, v, at}
-    course: { mod: "ie", start: "2026-12-05", updatedAt: 0 } // TheraHive: current module and the date of its week 1 class
+    course: { mod: "dt", start: "", updatedAt: 0 } // TheraHive: current module and the date of its week 1 class ("" until known)
   };
 };
 var S = BLANK();
@@ -28,6 +28,7 @@ try {
 } catch (e) { storageOk = false; }
 ["sessions", "followups", "log"].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; });
 if (!S.course || typeof S.course !== "object" || !S.course.mod) S.course = BLANK().course;
+if (S.courseV !== 2) { S.course = { mod: "dt", start: "", updatedAt: Date.now() }; S.courseV = 2; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 if (S.setup && (S.setup.pn1 || S.setup.pn2)) { delete S.setup.pn1; delete S.setup.pn2; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 if (!Array.isArray(S.history)) {
   S.history = [];
@@ -135,10 +136,10 @@ function sinceTs() {
 }
 
 /* ================= router ================= */
-var VIEWS = ["prep", "log", "sessions", "connect", "skills", "settings", "setup"];
+var VIEWS = ["skills", "log", "sessions", "connect", "prep", "settings", "setup"];
 function setView(v, push) {
   if (typeof v === "string" && v.indexOf("skills/") === 0) { openDeep(v.slice(7)); v = "skills"; }
-  if (VIEWS.indexOf(v) < 0) v = "prep";
+  if (VIEWS.indexOf(v) < 0) v = "skills";
   var ready = !!(S.setup.p1 && S.setup.p2);
   if (!ready && !(v === "skills" && ui.deep)) v = "setup";
   if (ui.view === "skills" && v !== "skills" && ui.cards) endCards(true);
@@ -948,17 +949,78 @@ function browserNote() {
 }
 function thisWeekCard() {
   if (P.prefs.hideCourse) return '';
-  var cm = modOf(S.course.mod), cw = courseWeek(), ws = weekSkills();
-  var head = cw < 1 ? cm.name + ' · starts ' + fmtDate(S.course.start) : cw > cm.weeks ? cm.name + ' · finished' : cm.name + ' · Week ' + cw + ' of ' + cm.weeks;
-  var body = cw > cm.weeks ? '<p>That module is done. Tap Change to pick your next one.</p>' :
-    ws.length ? '<div class="stack tight">' + ws.map(function (k) { return skillCard(k, skillIdx(k.id)); }).join("") + '</div>' : '<p class="small">Nothing listed for this week.</p>';
+  var cm = modOf(S.course.mod), has = !!S.course.start, cw = courseWeek(), ws = weekSkills();
+  var days = has ? Math.round((parseYmd(S.course.start) - parseYmd(ymd())) / 86400000) : 0;
+  var head = !has ? cm.name + ' · Week 1' : cw < 1 ? cm.name + ' · starts ' + fmtDate(S.course.start) : cw > cm.weeks ? cm.name + ' · finished' : cm.name + ' · Week ' + cw + ' of ' + cm.weeks;
+  var cards = ws.length ? '<div class="stack tight">' + ws.map(function (k) { return skillCard(k, skillIdx(k.id)); }).join("") + '</div>' : '<p class="small">Nothing listed for this week.</p>';
+  var body = !has ? '<p class="small">No start date yet. Add your week 1 date when you know it, and this card moves forward on its own every week. Until then, here’s a preview of week 1.</p>' + cards +
+      '<button class="btn ghost" data-act="courseEdit">Add the week 1 date</button>' :
+    cw < 1 ? '<p class="small">Starts in ' + days + ' day' + (days === 1 ? '' : 's') + '. Here’s a preview of week 1.</p>' + cards :
+    cw > cm.weeks ? '<p>That module is done. Tap Change to pick your next one.</p>' : cards;
   return '<div class="panel thisweek stack tight"><div class="between"><span class="small" style="font-weight:700">This week in TheraHive</span><button class="link" data-act="courseEdit">Change</button></div>' +
     '<h2>' + esc(head) + '</h2>' + body + '</div>';
+}
+/* Search across every skill: name, summary, when to use, steps, ideas, related behaviors, keywords, and private moments. */
+function plain(t) { return String(t || "").toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").trim(); }
+function skillText(s) {
+  var parts = [s.name, V(s.one), SKILL_WHEN[s.id], V(s.tryit), V(s.check), s.g, modOf(s.mod).name, SKILL_KEYWORDS[s.id]];
+  (s.steps || []).forEach(function (st) { parts.push(st[1] + " " + V(st[2])); });
+  (s.how || []).concat(s.ideas || []).forEach(function (x) { parts.push(V(x)); });
+  DBT_BEHAVIORS.forEach(function (b) { if (b.skills.indexOf(s.id) >= 0) parts.push(b.name); });
+  (P.scenes[s.id] || []).forEach(function (m) { parts.push(m.t + " " + (m.sign || "")); });
+  return plain(parts.join(" "));
+}
+function searchSkills(q) {
+  q = plain(q); if (!q) return [];
+  var words = q.split(" "), squash = q.replace(/ /g, "");
+  var out = [];
+  DBT_SKILLS.forEach(function (s, i) {
+    var name = plain(s.name), kw = plain(SKILL_KEYWORDS[s.id]), txt = skillText(s);
+    var nameSq = name.replace(/ /g, "");
+    var hit = function (w) { return txt.indexOf(w) >= 0; };
+    if (!(words.every(hit) || nameSq.indexOf(squash) >= 0)) return;
+    var score = 0;
+    if (name === q || nameSq === squash) score += 100; else if (name.indexOf(q) === 0 || nameSq.indexOf(squash) === 0) score += 60; else if (nameSq.indexOf(squash) >= 0) score += 40;
+    words.forEach(function (w) {
+      if (name.indexOf(w) >= 0) score += 10;
+      if (kw.indexOf(w) >= 0) score += 8;
+      if (plain(SKILL_WHEN[s.id]).indexOf(w) >= 0) score += 4;
+      if (plain(V(s.one)).indexOf(w) >= 0) score += 3;
+    });
+    out.push({ i: i, s: s, score: score });
+  });
+  return out.sort(function (a, b) { return b.score - a.score || a.i - b.i; });
+}
+function searchHTML(q) {
+  if (!plain(q)) return "";
+  var res = searchSkills(q), w = plain(q);
+  var wsHits = DBT_WORKSHEETS.filter(function (x) { return plain(x.name + " " + x.intro).indexOf(w) >= 0; });
+  if (!res.length && !wsHits.length) return '<p class="small">No skills match “' + esc(q.trim()) + '”. Try a feeling, a situation, or part of a name, like “anger,” “breathing,” or “ask.”</p>';
+  return (res.length ? '<p class="small">' + res.length + ' skill' + (res.length === 1 ? '' : 's') + '</p><div class="stack tight">' + res.map(function (r) {
+      var m = modOf(r.s.mod);
+      return '<button class="cardbtn skillcard" data-act="openSkill" data-i="' + r.i + '"><span class="tile" aria-hidden="true">' + r.s.ic + '</span>' +
+        '<span class="grow"><span style="font-weight:700">' + esc(r.s.name) + '</span><span class="small">' + esc(m.name) + (r.s.wk ? ' · Week ' + r.s.wk : '') + '</span><span class="clamp">' + H(r.s.one) + '</span></span></button>';
+    }).join("") + '</div>' : '') +
+    (wsHits.length ? '<h3 class="grouplab">Worksheets</h3><div class="stack tight">' + wsHits.map(function (x) {
+      return '<button class="cardbtn skillcard" data-act="wsNew" data-w="' + x.id + '"><span class="tile" aria-hidden="true">' + x.ic + '</span><span class="grow"><span style="font-weight:700">' + esc(x.name) + '</span><span class="clamp">' + esc(x.intro) + '</span></span></button>';
+    }).join("") + '</div>' : '');
+}
+function onSkillSearch(t) {
+  ui.skillQ = t.value;
+  var r = $("skillResults"), b = $("skillBrowse");
+  if (r) r.innerHTML = searchHTML(t.value);
+  if (b) b.hidden = !!plain(t.value);
 }
 function vSkillList() {
   var wk = practices(now() - 7 * 24 * 3600 * 1000);
   var m = ui.mod || S.course.mod, mod = modOf(m), cw = courseWeek();
-  var html = browserNote() + '<div class="stack tight"><h1>DBT skills</h1><p class="lead">Your pocket coach for the TheraHive course. On a busy day, one minute of “Try it now” is the whole practice.</p></div>' +
+  var q = ui.skillQ || "";
+  var html = browserNote() +
+    '<div class="searchbox"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
+      '<input type="search" id="skillQ" value="' + esc(q) + '" placeholder="Search skills: DEAR MAN, breathing, anger…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search DBT skills"></div>' +
+    '<div id="skillResults" class="stack tight">' + searchHTML(q) + '</div>' +
+    '<div id="skillBrowse" class="stack"' + (plain(q) ? ' hidden' : '') + '>' +
+    (ui.deep ? '' : installCard()) + '<div class="stack tight"><h1>DBT skills</h1><p class="lead">Your pocket coach for the TheraHive course. On a busy day, one minute of “Try it now” is the whole practice.</p></div>' +
     thisWeekCard() +
     (wk.length ? '<button class="cardbtn" data-act="skillsTab" data-t="history"><span style="font-weight:700">This week: ' + practiceMinutes(wk) + ' min across ' + wk.length + ' practice' + (wk.length === 1 ? '' : 's') + '</span><span class="small">See your history</span></button>' : '') +
     '<div class="modtabs" role="group" aria-label="Module">' + DBT_MODULES.map(function (d) {
@@ -978,7 +1040,7 @@ function vSkillList() {
     }
     html += skillCard(s, i);
   });
-  return html + '</div>' + vSkillsHow();
+  return html + '</div>' + vSkillsHow() + '</div>';
 }
 function timerBlock(i) {
   var a = S.active, mine = a && a.i === i;
@@ -1177,16 +1239,20 @@ function openCourseSheet() {
     '<div><p style="font-weight:700;margin-bottom:8px">Module</p><div class="chips" id="cMod">' + DBT_MODULES.map(function (m) {
       return '<button class="chip" data-act="cMod" data-m="' + m.id + '" aria-pressed="' + (m.id === ui.cmod) + '">' + m.ic + ' ' + esc(m.name) + '</button>';
     }).join("") + '</div></div>' +
-    '<div><label for="cStart">Week 1 class was on</label><input type="date" id="cStart" value="' + esc(S.course.start) + '"></div>' +
-    '<div class="row"><button class="btn ghost" data-act="cShift" data-d="7">← Back a week</button><button class="btn ghost" data-act="cShift" data-d="-7">Ahead a week →</button></div>' +
-    '<p class="small">The week moves forward every 7 days from that date. Today that’s <strong id="cWk">week ' + courseWeek() + '</strong>.</p>' +
+    '<div><label for="cStart">Week 1 starts on</label><input type="date" id="cStart" value="' + esc(S.course.start) + '"></div>' +
+    '<div class="row"><button class="btn ghost" data-act="cShift" data-d="-7">← A week earlier</button><button class="btn ghost" data-act="cShift" data-d="7">A week later →</button></div>' +
+    '<p class="small">Leave it blank until you know. Once it’s set, the week moves forward every 7 days on its own. <strong id="cWk">' + cWkText(S.course.start) + '</strong></p>' +
     '<button class="btn" data-act="courseSave">Save</button>' +
     '<button class="btn ghost" data-sheet="close">Cancel</button>');
 }
+function cWkText(start) {
+  if (!start) return "No date yet: the card shows a week 1 preview.";
+  var w = weekFrom(start), days = Math.round((parseYmd(start) - parseYmd(ymd())) / 86400000);
+  return w < 1 ? "Week 1 starts in " + days + " day" + (days === 1 ? "" : "s") + "." : "Today that’s week " + w + ".";
+}
 function cWkLabel() {
   var el = $("cWk"), inp = $("cStart"); if (!el || !inp) return;
-  var w = weekFrom(inp.value);
-  el.textContent = w < 1 ? "before week 1" : "week " + w;
+  el.textContent = cWkText(inp.value);
 }
 
 /* Flashcards: a session starts when you open the deck and is timed until you finish or leave */
@@ -1389,6 +1455,10 @@ function shareOrDownload(filename, text, type) {
     '.caution{background:var(--b-soft);border-radius:12px;padding:12px 14px;font-size:15px;margin:0}' +
     '.banner{background:var(--b-soft);border-radius:12px;padding:12px 14px}' +
     '.seg.four button{font-size:14px;padding:0 4px}' +
+    '.searchbox{display:flex;align-items:center;gap:10px;background:var(--surface);border:1.5px solid var(--line);border-radius:14px;padding:0 14px;min-height:52px;color:var(--muted)}' +
+    '.searchbox:focus-within{border-color:var(--focus);box-shadow:0 0 0 3px var(--focus-soft, transparent)}' +
+    '.searchbox input{flex:1;border:0;background:transparent;font:inherit;font-size:17px;color:var(--ink);padding:12px 0;outline:none;min-width:0;-webkit-appearance:none;appearance:none}' +
+    '[hidden]{display:none !important}' +
     '.when{background:var(--sunk)}.mine{background:var(--b-soft)}' +
     '.moment{display:flex;flex-direction:column;gap:6px;padding:12px 0;border-top:1px solid var(--line)}.moment:first-of-type{border-top:0;padding-top:4px}.moment p{margin:0}' +
     '.lab{display:block;font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}' +
@@ -1406,7 +1476,7 @@ var A = {
     var p1 = $("s-p1").value.trim(), p2 = $("s-p2").value.trim();
     if (!p1 || !p2) { $("s-err").classList.remove("hidden"); return; }
     S.setup.p1 = p1; S.setup.p2 = p2; S.setup.therapist = $("s-th").value.trim(); S.setup.me = ui.setupMe || "p1"; S.setup.updatedAt = now();
-    save(); setView("prep");
+    save(); setView("skills");
   },
   setupMe: function (b) { ui.setupMe = b.dataset.k; document.querySelectorAll("#s-me button").forEach(function (x) { x.setAttribute("aria-pressed", x === b); }); },
   setMe: function (b) { S.setup.me = b.dataset.k; S.setup.updatedAt = now(); ui.lens = null; ui.usView = null; save(); render(); },
@@ -1568,11 +1638,11 @@ var A = {
   cMod: function (b) { ui.cmod = b.dataset.m; document.querySelectorAll("#cMod button").forEach(function (x) { x.setAttribute("aria-pressed", x === b); }); },
   cShift: function (b) {
     var inp = $("cStart"); if (!inp) return;
-    var d = parseYmd(inp.value || ymd()); d.setDate(d.getDate() + (+b.dataset.d)); inp.value = ymd(d); cWkLabel();
+    var d = parseYmd(inp.value || ymd()); if (inp.value) d.setDate(d.getDate() + (+b.dataset.d)); inp.value = ymd(d); cWkLabel();
   },
   courseSave: function () {
     var v = ($("cStart") || {}).value;
-    S.course = { mod: ui.cmod || S.course.mod, start: v || S.course.start, updatedAt: now() };
+    S.course = { mod: ui.cmod || S.course.mod, start: v || "", updatedAt: now() };
     ui.mod = S.course.mod; ui.deck = null; ui.order = null; ui.pos = 0;
     save(); var w = document.querySelector(".sheetwrap"); if (w) w.remove(); render(); toast("Saved");
   },
@@ -1643,6 +1713,7 @@ document.addEventListener("change", function (e) {
 document.addEventListener("input", function (e) {
   var t = e.target;
   if (t.id === "cStart") cWkLabel();
+  if (t.id === "skillQ") { onSkillSearch(t); return; }
   if (t.dataset.wsf) { var we = wsFind(ui.wsEntry); if (we) { we.v[t.dataset.wsf] = t.value; we.updatedAt = now(); savePSoon(); } }
   if (t.dataset.bind) { bindValue(t); saveSoon(); }
 });
@@ -1700,7 +1771,7 @@ function merge(inc) {
   if (inc.prep && (inc.prep.updatedAt || 0) > (S.prep.updatedAt || 0)) S.prep = inc.prep;
   if (inc.checks) Object.keys(inc.checks).forEach(function (k) { if (inc.checks[k]) S.checks[k] = true; });
   if (!S.nextSession && inc.nextSession) S.nextSession = inc.nextSession;
-  if (inc.course && inc.course.mod && (inc.course.updatedAt || 0) > (S.course.updatedAt || 0)) S.course = inc.course;
+  if (inc.course && inc.course.mod && inc.courseV === 2 && (inc.course.updatedAt || 0) > (S.course.updatedAt || 0)) S.course = inc.course;
   if (inc.setup) {
     ["p1", "p2", "therapist"].forEach(function (k) { if (!S.setup[k] && inc.setup[k]) S.setup[k] = inc.setup[k]; });
   }
@@ -1723,9 +1794,9 @@ document.addEventListener("visibilitychange", function () {
 function askReset() {
   ask("Start over? This erases everything saved in this app on this phone.", "Erase and start over",
     function () { hardReset(); setView("setup", false); },
-    function () { setView("prep"); });
+    function () { setView("skills"); });
 }
 window.addEventListener("hashchange", function () { if (location.hash === "#reset") askReset(); });
-if (location.hash === "#reset") { history.replaceState(null, "", "#prep"); setView("prep", false); askReset(); }
-else setView((location.hash || "").slice(1) || "prep", false);
+if (location.hash === "#reset") { history.replaceState(null, "", "#skills"); setView("skills", false); askReset(); }
+else setView((location.hash || "").slice(1) || "skills", false);
 })();
