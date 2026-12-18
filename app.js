@@ -154,6 +154,126 @@ function setView(v, push) {
 }
 window.addEventListener("hashchange", function () { var v = location.hash.slice(1); if (v && v !== "reset" && (v !== ui.view || v.indexOf("skills/") === 0)) setView(v, v.indexOf("skills/") === 0 ? true : false); });
 
+/* ================= back navigation =================
+   Every time the screen changes, the screen you left is remembered. Back (the header button,
+   a swipe from the left edge, or the phone's own back) returns to it, scrolled where you were. */
+var navStack = [], curRoute = null, navGoingBack = false, lastPop = 0;
+var ROUTE_KEYS = ["view", "session", "connect", "skillsTab", "skill", "patterns", "wsEntry", "wsType", "mod", "skillQ", "deck"];
+function screenKey(r) { return [r.view, r.session || "", r.connect, r.skillsTab || "skills", r.skill == null ? "" : r.skill, r.patterns ? 1 : 0, r.wsEntry || "", r.wsType || ""].join("|"); }
+function snapRoute() { var r = {}; ROUTE_KEYS.forEach(function (k) { r[k] = ui[k]; }); r.scroll = window.scrollY; return r; }
+function isEmptyWs(r) { if (!r || !r.wsEntry) return false; var e = wsFind(r.wsEntry); return !!e && !wsFilled(e); }
+function dropWs(id) { P.ws = P.ws.filter(function (x) { return x.id !== id; }); saveP(); }
+function trackRoute() {
+  var r = snapRoute();
+  if (curRoute && screenKey(curRoute) !== screenKey(r) && !navGoingBack) {
+    var leaving = curRoute;
+    if (isEmptyWs(leaving) && leaving.wsEntry !== r.wsEntry) dropWs(leaving.wsEntry); // an untouched worksheet isn't kept
+    else if (leaving.view !== "setup" && r.view !== "setup") {
+      navStack.push(leaving);
+      if (navStack.length > 60) navStack.shift();
+      try { history.pushState({ toward: navStack.length }, "", location.hash); } catch (e) {}
+    }
+  }
+  curRoute = r;
+  updateBackButton();
+}
+window.addEventListener("scroll", function () { if (curRoute) curRoute.scroll = window.scrollY; }, { passive: true });
+function routeTitle(r) {
+  if (!r) return "Back";
+  if (r.view === "skills") {
+    var t = r.skillsTab || "skills";
+    if (t === "ws") { var e = r.wsEntry && wsFind(r.wsEntry); if (e) return wsDef(e.w).name; if (r.wsType && wsDef(r.wsType)) return wsDef(r.wsType).name; return "Worksheets"; }
+    if (t === "cards") return "Cards";
+    if (t === "history") return "History";
+    if (r.skill != null && DBT_SKILLS[r.skill]) return DBT_SKILLS[r.skill].name;
+    if (r.patterns) return "Consequences";
+    return plain(r.skillQ) ? "Search" : "Skills";
+  }
+  if (r.view === "sessions") return r.session ? "Session notes" : "Sessions";
+  if (r.view === "connect") return { check: "Check-in", moments: "Moments", us: "Us" }[r.connect] || "Us";
+  return { prep: "Prep", log: "Log", settings: "Settings" }[r.view] || "Back";
+}
+/* Where Back goes when there's no history: one level up, for detail screens. */
+function parentRoute() {
+  var r = snapRoute(); r.scroll = 0;
+  if (ui.view === "skills") {
+    if (ui.skillsTab === "ws" && ui.wsEntry) { r.wsEntry = null; return r; }
+    if (ui.skillsTab === "ws" && ui.wsType) { r.wsType = null; return r; }
+    if ((ui.skillsTab || "skills") === "skills" && ui.skill != null) { r.skill = null; return r; }
+    if ((ui.skillsTab || "skills") === "skills" && ui.patterns) { r.patterns = false; return r; }
+  }
+  if (ui.view === "sessions" && ui.session) { r.session = null; return r; }
+  if (ui.view === "settings") { r.view = "skills"; return r; }
+  return null;
+}
+function canBack() { return ui.view !== "setup" && (navStack.length > 0 || !!parentRoute()); }
+function updateBackButton() {
+  var b = $("navback"), brand = $("brand"); if (!b) return;
+  var target = navStack.length ? navStack[navStack.length - 1] : parentRoute();
+  var show = ui.view !== "setup" && !!target;
+  b.classList.toggle("hidden", !show); if (brand) brand.classList.toggle("hidden", show);
+  var lab = $("navbackLabel"); if (lab) lab.textContent = routeTitle(target);
+  b.setAttribute("aria-label", "Back to " + routeTitle(target));
+}
+function restoreRoute(r) {
+  var leaving = curRoute;
+  if (ui.cards && !(r.view === "skills" && r.skillsTab === "cards")) endCards(true);
+  ROUTE_KEYS.forEach(function (k) { ui[k] = r[k]; });
+  if (ui.wsEntry && !wsFind(ui.wsEntry)) ui.wsEntry = null;
+  navGoingBack = true;
+  setView(ui.view, true);
+  navGoingBack = false;
+  if (isEmptyWs(leaving) && leaving.wsEntry !== ui.wsEntry) dropWs(leaving.wsEntry);
+  var y = r.scroll || 0;
+  window.scrollTo(0, y); requestAnimationFrame(function () { window.scrollTo(0, y); if (curRoute) curRoute.scroll = y; });
+}
+var backTimer = null;
+function goBack() {
+  if (navStack.length) {
+    /* Use the browser's own history so the phone's back gesture and back button stay in step. */
+    var before = lastPop;
+    history.back();
+    clearTimeout(backTimer);
+    backTimer = setTimeout(function () { if (lastPop === before && navStack.length) restoreRoute(navStack.pop()); }, 350);
+    return;
+  }
+  var up = parentRoute(); if (up) restoreRoute(up);
+}
+window.addEventListener("popstate", function () {
+  lastPop = Date.now();
+  clearTimeout(backTimer);
+  if (navStack.length) restoreRoute(navStack.pop());
+});
+/* Swipe from the left edge to go back, like iPhone apps. */
+(function () {
+  var sx = 0, sy = 0, st = 0, dx = 0, on = false, horiz = null, el = null, popAtStart = 0;
+  document.addEventListener("touchstart", function (e) {
+    if (e.touches.length !== 1 || !canBack() || document.querySelector(".sheetwrap")) return;
+    var t = e.touches[0]; if (t.clientX > 28) return;
+    sx = t.clientX; sy = t.clientY; st = Date.now(); dx = 0; on = true; horiz = null; el = $("app"); popAtStart = lastPop;
+  }, { passive: true });
+  document.addEventListener("touchmove", function (e) {
+    if (!on) return;
+    var t = e.touches[0], mx = t.clientX - sx, my = t.clientY - sy;
+    if (horiz === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) horiz = Math.abs(mx) > Math.abs(my) * 1.2;
+    if (!horiz) { if (horiz === false) on = false; return; }
+    dx = Math.max(0, mx);
+    el.classList.add("swiping"); el.style.transform = "translateX(" + Math.min(dx, window.innerWidth) * 0.6 + "px)"; el.style.opacity = String(1 - Math.min(dx / window.innerWidth, 1) * 0.4);
+  }, { passive: true });
+  function settle(go) {
+    if (!el) return;
+    el.classList.remove("swiping"); el.classList.add("settle"); el.style.transform = ""; el.style.opacity = "";
+    var node = el; setTimeout(function () { node.classList.remove("settle"); }, 220);
+    if (go) setTimeout(function () { if (lastPop === popAtStart) goBack(); }, 120);
+  }
+  document.addEventListener("touchend", function () {
+    if (!on) return; on = false;
+    var fast = dx > 40 && Date.now() - st < 300;
+    settle(horiz && (dx > Math.min(110, window.innerWidth * 0.3) || fast));
+  }, { passive: true });
+  document.addEventListener("touchcancel", function () { if (on) { on = false; settle(false); } }, { passive: true });
+})();
+
 var lastRendered = null;
 function render() {
   var el = $("app");
@@ -161,7 +281,11 @@ function render() {
   stopSkillTimer();
   el.innerHTML = fn();
   var key = ui.view + "|" + (ui.session || "") + "|" + ui.connect + "|" + ui.skillsTab + "|" + ui.skill + "|" + ui.mod + "|" + (ui.wsEntry || "") + "|" + (ui.patterns ? 1 : 0);
-  if (key !== lastRendered) { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); lastRendered = key; }
+  if (key !== lastRendered) {
+    el.classList.remove("enter", "back"); void el.offsetWidth; el.classList.add("enter"); if (navGoingBack) el.classList.add("back");
+    lastRendered = key;
+  }
+  trackRoute();
   after();
 }
 function after() {
@@ -362,7 +486,7 @@ function vSessions() {
 function sessionEditor(s) {
   var fus = live(S.followups).filter(function (f) { return f.sessionId === s.id; });
   return '<div class="stack">' +
-    '<button class="link" data-act="sessionBack" style="align-self:flex-start">← All sessions</button>' +
+
     '<h1>' + esc(fmtDate(s.date)) + '</h1>' +
     '<div class="panel stack">' +
       '<div><label for="sd">Date</label><input type="date" id="sd" data-bind="sessions|' + s.id + '|date" data-rerender value="' + esc(s.date) + '"></div>' +
@@ -1007,6 +1131,7 @@ function searchHTML(q) {
 }
 function onSkillSearch(t) {
   ui.skillQ = t.value;
+  if (curRoute) curRoute.skillQ = t.value;
   var r = $("skillResults"), b = $("skillBrowse");
   if (r) r.innerHTML = searchHTML(t.value);
   if (b) b.hidden = !!plain(t.value);
@@ -1068,7 +1193,7 @@ function vSkill(i) {
   var beh = DBT_BEHAVIORS.filter(function (b) { return b.skills.indexOf(s.id) >= 0; });
   var wsId = SKILL_WS[s.id], wsD = wsId ? wsDef(wsId) : null, link = SKILL_LINKS[s.id];
   var wsN = wsD ? live(P.ws).filter(function (e) { return e.w === wsId; }).length : 0;
-  return browserNote() + '<button class="link" data-act="skillBack" style="align-self:flex-start">← All skills</button>' +
+  return browserNote() +
     '<div class="skilltop"><span class="tile big" aria-hidden="true">' + s.ic + '</span><div><p class="small" style="font-weight:700">' + esc(mod.name) + (s.wk ? ' · Week ' + s.wk : '') + '</p><h1>' + esc(s.name) + '</h1></div></div>' +
     '<p class="lead" style="color:var(--ink)">' + H(s.one) + '</p>' +
     (s.states ? '<div class="minds"><div><strong>Reasonable</strong><span>Cool, logic only</span></div><div class="wise"><strong>Wise</strong><span>Both</span></div><div><strong>Emotion</strong><span>Hot, urges</span></div></div>' : '') +
@@ -1108,7 +1233,7 @@ function behaviorRow(b) {
     (b.ok ? '<p class="small">' + esc(b.ok) + '</p>' : '') + '</div>';
 }
 function vPatterns() {
-  return browserNote() + '<button class="link" data-act="patternsBack" style="align-self:flex-start">← All skills</button>' +
+  return browserNote() +
     '<div class="stack tight"><p class="small" style="font-weight:700">Interpersonal Effectiveness</p><h1>Short- and long-term consequences</h1><p class="lead">' + esc(BEHAVIOR_INTRO) + '</p></div>' +
     '<button class="btn" data-act="wsNew" data-w="behaviors">⚖️ Fill out the worksheet</button>' +
     DBT_BEHAVIORS.map(function (b) {
@@ -1168,7 +1293,7 @@ function wsField(e, f) {
 }
 function vWsEntry(e) {
   var d = wsDef(e.w), sk = skillIdx(d.skill), sum = wsSummary(d, e);
-  return '<button class="link" data-act="wsBack" style="align-self:flex-start">← All worksheets</button>' +
+  return '' +
     '<div class="skilltop"><span class="tile big" aria-hidden="true">' + d.ic + '</span><div><p class="small" style="font-weight:700">' + esc(fmtDate(ymd(new Date(e.at)))) + ' · saves as you type</p><h1>' + esc(d.name) + '</h1></div></div>' +
     '<p class="lead" style="color:var(--ink)">' + esc(d.intro) + '</p>' +
     (sk >= 0 ? '<button class="link" data-act="openSkill" data-i="' + sk + '" style="align-self:flex-start">Open the ' + esc(DBT_SKILLS[sk].name) + ' skill</button>' : '') +
@@ -1471,7 +1596,17 @@ function shareOrDownload(filename, text, type) {
 
 /* ================= actions ================= */
 var A = {
-  nav: function (b) { ui.session = null; setView(b.dataset.v); },
+  nav: function (b) {
+    var v = b.dataset.v;
+    if (v === ui.view) {
+      /* Tap the tab you're already on: back to its first screen, like iPhone apps. */
+      if (v === "skills") { if (ui.cards) endCards(true); ui.skillsTab = "skills"; ui.skill = null; ui.patterns = false; ui.wsEntry = null; ui.wsType = null; }
+      if (v === "sessions") ui.session = null;
+      render(); window.scrollTo({ top: 0, behavior: "smooth" }); return;
+    }
+    setView(v);
+  },
+  back: function () { goBack(); },
   setupSave: function () {
     var p1 = $("s-p1").value.trim(), p2 = $("s-p2").value.trim();
     if (!p1 || !p2) { $("s-err").classList.remove("hidden"); return; }
@@ -1548,7 +1683,7 @@ var A = {
   /* sessions */
   sessionNew: function () { var s = { id: uid(), date: ymd(), worked: "", notes: "", updatedAt: now() }; S.sessions.push(s); save(); ui.session = s.id; render(); window.scrollTo(0, 0); },
   openSession: function (b) { ui.session = b.dataset.id; if (ui.view !== "sessions") setView("sessions"); else { render(); window.scrollTo(0, 0); } },
-  sessionBack: function () { ui.session = null; render(); window.scrollTo(0, 0); },
+  sessionBack: function () { goBack(); },
   sessionDel: function (b) {
     var s = find("sessions", b.dataset.id); if (!s) return;
     ask("Delete this session and its follow-ups?", "Delete", function () {
@@ -1588,10 +1723,10 @@ var A = {
   },
   skillsTab: function (b) { if ((ui.skillsTab || "skills") === "cards" && b.dataset.t !== "cards") endCards(true); ui.skillsTab = b.dataset.t; if (b.dataset.t === "skills") { ui.skill = null; ui.patterns = false; } if (b.dataset.t === "ws") { ui.wsEntry = null; ui.wsType = null; } render(); window.scrollTo(0, 0); },
   openSkill: function (b) { if (ui.skillsTab === "cards") endCards(true); ui.skillsTab = "skills"; ui.patterns = false; ui.skill = +b.dataset.i; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
-  skillBack: function () { ui.skill = null; render(); window.scrollTo(0, 0); },
+  skillBack: function () { goBack(); },
   mod: function (b) { ui.mod = b.dataset.m; render(); },
   patterns: function () { ui.skillsTab = "skills"; ui.skill = null; ui.patterns = true; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
-  patternsBack: function () { ui.patterns = false; render(); window.scrollTo(0, 0); },
+  patternsBack: function () { goBack(); },
   setPron: function (b) { S.setup["pn" + b.dataset.n] = b.dataset.v; S.setup.updatedAt = now(); save(); render(); },
   prefCourse: function (b) { P.prefs.hideCourse = !b.checked; saveP(); render(); },
   wsNew: function (b) {
@@ -1604,7 +1739,7 @@ var A = {
   },
   wsOpen: function (b) { ui.skillsTab = "ws"; ui.wsEntry = b.dataset.id; render(); window.scrollTo(0, 0); },
   wsShowType: function (b) { ui.skillsTab = "ws"; ui.wsEntry = null; ui.wsType = b.dataset.w || null; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
-  wsBack: function () { ui.wsEntry = null; render(); window.scrollTo(0, 0); },
+  wsBack: function () { goBack(); },
   wsPick: function (b) {
     var e = wsFind(ui.wsEntry); if (!e) return;
     var f = b.dataset.f, v = b.dataset.v;
@@ -1623,7 +1758,7 @@ var A = {
   },
   wsDel: function () {
     var e = wsFind(ui.wsEntry); if (!e) return;
-    ask("Delete this worksheet? This can’t be undone.", "Delete", function () { e.deleted = true; e.updatedAt = now(); e.v = {}; saveP(); ui.wsEntry = null; render(); toast("Deleted"); });
+    ask("Delete this worksheet? This can’t be undone.", "Delete", function () { e.deleted = true; e.updatedAt = now(); e.v = {}; saveP(); goBack(); toast("Deleted"); });
   },
   wsExportAll: function () {
     var all = live(P.ws).filter(function (e) { return wsDef(e.w) && wsFilled(e); }).sort(function (a, b) { return a.at - b.at; });

@@ -29,6 +29,13 @@ header.top.scrolled{box-shadow:0 1px 0 var(--line)}
 
 /* Gentle screen change */
 main.wrap.enter{animation:twIn .18s ease-out}
+main.wrap.enter.back{animation:twBack .2s ease-out}
+@keyframes twBack{from{opacity:.4;transform:translateX(-18px)}to{opacity:1;transform:none}}
+.backbtn{display:inline-flex;align-items:center;gap:2px;border:0;background:transparent;color:var(--a);font:inherit;font-size:17px;font-weight:700;min-height:44px;padding:0 10px 0 0;margin-left:-8px;cursor:pointer;max-width:70%;-webkit-tap-highlight-color:transparent}
+.backbtn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.backbtn:active{opacity:.5}
+main.wrap.swiping{transition:none}
+main.wrap.settle{transition:transform .2s ease-out,opacity .2s ease-out}
 @keyframes twIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
 /* Install hint */
@@ -67,5 +74,6 @@ main.wrap.enter{animation:twIn .18s ease-out}
 }
 @media (prefers-reduced-motion:reduce){
   main.wrap.enter{animation:none}
+  main.wrap.enter.back{animation:none}
   .btn,.chip,.seg button,.switch button,.scale button,.cardbtn,.legend{transition:none}
 }

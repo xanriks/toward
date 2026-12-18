@@ -31,6 +31,13 @@ Everything is saved on the device you use. Nothing is sent anywhere, and the cod
 - **Weekly summary:** on Prep (or in Settings), tap **Copy for Notion** and paste into a new row of the Weekly check-ins database. The top lines match the database columns.
 - **Practice log:** on Skills, then History, tap **Export CSV for Notion**. In Notion on a computer, open the Practice Log database, click the ••• menu, choose **Merge with CSV**, and pick the file. Each practice becomes a row with skill, date, minutes, helpfulness, and notes. Merge only new entries, or Notion will add duplicates.
 
+## Getting around
+
+- **Back** sits at the top left and names the screen you came from. Swiping in from the left edge does the same thing, and so does the phone's own back.
+- Back returns you to exactly where you were, scrolled to the same spot, even when a link took you to another part of the app.
+- Tapping the tab you're already on takes you to that tab's first screen.
+- A worksheet you open and leave without typing anything isn't saved.
+
 ## Worksheets and private notes
 
 - **Worksheets** (Skills, then Worksheets): fill them out on your phone. They save as you type. Send to Notion opens the iPhone share sheet; pick Notion and your "Worksheets (from Toward)" database.
