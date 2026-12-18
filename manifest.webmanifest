@@ -20,6 +20,6 @@
     { "name": "Log a moment", "short_name": "Log", "url": "./#log", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "This week's skill", "short_name": "This week", "url": "./#skills/week", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "DBT skills", "short_name": "Skills", "url": "./#skills", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Prep for session", "short_name": "Prep", "url": "./#prep", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Prep for session", "short_name": "Prep", "url": "./#goprep", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

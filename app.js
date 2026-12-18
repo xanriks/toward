@@ -1798,5 +1798,12 @@ function askReset() {
 }
 window.addEventListener("hashchange", function () { if (location.hash === "#reset") askReset(); });
 if (location.hash === "#reset") { history.replaceState(null, "", "#skills"); setView("skills", false); askReset(); }
-else setView((location.hash || "").slice(1) || "skills", false);
+else {
+  /* Always open on Skills. A Home Screen icon added earlier may still launch with #prep, so that opens Skills too.
+     The Prep shortcut uses #goprep. */
+  var startAt = (location.hash || "").slice(1);
+  if (!startAt || startAt === "prep") startAt = "skills";
+  if (startAt === "goprep") startAt = "prep";
+  setView(startAt, true);
+}
 })();
