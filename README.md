@@ -31,6 +31,14 @@ Everything is saved on the device you use. Nothing is sent anywhere, and the cod
 - **Weekly summary:** on Prep (or in Settings), tap **Copy for Notion** and paste into a new row of the Weekly check-ins database. The top lines match the database columns.
 - **Practice log:** on Skills, then History, tap **Export CSV for Notion**. In Notion on a computer, open the Practice Log database, click the ••• menu, choose **Merge with CSV**, and pick the file. Each practice becomes a row with skill, date, minutes, helpfulness, and notes. Merge only new entries, or Notion will add duplicates.
 
+## Check in
+
+- The **Check in** button at the top of Skills asks six one-tap questions (how strong, the feeling, what it's about, the urge, whether it fits the facts, what you need), plus optional context. It suggests one to three skills with reasons, and a reminder to come back to the present.
+- Tap a skill to open it; Back returns to your results.
+- Every check-in is saved privately on the phone (Skills, Check in, Past check-ins, or Settings). Each can go to Notion.
+- **Ask Claude** copies the check-in and opens the Claude project link set in Settings (Your DBT project in Claude), for pasting into a new chat there.
+- Questions and how answers point to skills live in `CHECKIN_QS` and `CHECKIN_RULES` in `content.js`. `#skills/checkin` opens a new check-in.
+
 ## Getting around
 
 - **Back** sits at the top left and names the screen you came from. Swiping in from the left edge does the same thing, and so does the phone's own back.

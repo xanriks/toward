@@ -1075,3 +1075,59 @@ var SKILL_KEYWORDS = {
   "selfval":"reassurance self validation validate myself", "fast":"self respect apologize apology sorry boundaries values honest", "dime":"dime game how firmly intensity factors ask say no",
   "dialectics":"both and middle path black and white all or nothing", "behavior":"reinforce reinforcement reward pattern habit", "trouble":"didnt work fix troubleshoot failed"
 };
+
+/* Check in: one-tap questions that point to the skills for this moment.
+   Each answer adds weight to skills: [skill id, weight, why]. The app picks the top one to three. */
+var CHECKIN_QS = [
+  { id:"int", q:"How strong is it right now?", opts:[["low","Low · 0–3"],["mid","Medium · 4–6"],["high","High · 7–8"],["max","Overwhelming · 9–10"]] },
+  { id:"feel", q:"What's the main feeling?", opts:[["anxious","Anxious or afraid"],["angry","Angry or frustrated"],["hurt","Hurt or rejected"],["sad","Sad or hopeless"],["shame","Ashamed or guilty"],["numb","Numb or shut down"],["over","Overwhelmed"],["lonely","Lonely"]] },
+  { id:"what", q:"What's it about?", opts:[["partner","Something with {obj}"],["other","Someone else"],["thought","A thought or memory I can't shake"],["cant","Something I can't change"],["decide","A decision or problem to solve"],["body","My body: tired, hungry, sore, meds wearing off"],["unsure","Not sure"]] },
+  { id:"urge", q:"What's the urge?", opts:[["attack","Snap, argue, or defend myself"],["chase","Chase: text, explain, ask for reassurance"],["withdraw","Shut down, go quiet, or leave"],["escape","Numb out or escape"],["givein","Give in, people-please, or over-apologize"],["replay","Replay it over and over"],["none","No strong urge"]] },
+  { id:"fits", q:"Does the feeling fit the facts?", opts:[["yes","Yes, it fits"],["partly","Partly"],["no","No, it's bigger than the facts"],["unsure","Not sure"]] },
+  { id:"need", q:"What do you need most right now?", opts:[["calm","Calm my body down"],["through","Get through this moment"],["ask","Ask for something or say no"],["repair","Keep or repair the relationship"],["accept","Accept something I can't change"],["self","Stand up for myself"],["present","Come back to the present"]] }
+];
+var CHECKIN_RULES = {
+  "int:max":[["tip",8,"You're at the top of the scale. Bring your body down first, then think."],["stop",4,"Freeze before you do anything."]],
+  "int:high":[["stop",5,"Strong feelings: pause before you react."],["tip",4,"Cool your body down so other skills can work."]],
+  "int:mid":[["wise",2,"Find the pause between the feeling and your reaction."]],
+  "int:low":[["observe",2,"A calm-enough moment to notice what's here."],["participate",1,"Throw yourself into what you're doing."]],
+  "feel:anxious":[["facts",3,"Anxiety tells stories. Check them against the facts."],["mthoughts",2,"Step back from the scary thoughts."],["wise",1,"Ground in Wise Mind."]],
+  "feel:angry":[["stop",3,"Anger moves fast. Pause first."],["opposite",3,"Gently do the opposite of attacking."],["effective",2,"Ask what you actually want from this."]],
+  "feel:hurt":[["selfval",3,"Give yourself the understanding you're hoping for."],["recover",3,"Steady yourself after feeling dismissed."],["facts",1,"Check what actually happened."]],
+  "feel:sad":[["improve",3,"Make a hard stretch more bearable."],["loving",2,"Kindness toward yourself, right now."],["posshort",2,"One small good thing, noticed fully."]],
+  "feel:shame":[["nonjudge",3,"Drop the verdict, keep the facts."],["loving",3,"Shame softens with warmth."],["opposite",2,"Shame wants you to hide. Don't."]],
+  "feel:numb":[["observe",3,"Notice what's here, even small sensations."],["participate",2,"Get back into the moment."],["memotion",2,"Let a feeling show up without forcing it."]],
+  "feel:over":[["tip",3,"Turn the volume down in your body."],["onemind",3,"Just this one thing."],["soothe",2,"Comfort first."]],
+  "feel:lonely":[["posshort",2,"Reach for one small moment of connection."],["opposite",2,"Loneliness pulls you inward. Turn toward someone."],["loving",2,"Warm wishes connect you, even alone."]],
+  "what:partner":[["give",2,"Keep it gentle between you."],["validate",2,"Show you understand before you explain."],["dearman",1,"Ask clearly if you need something."]],
+  "what:other":[["ie-goals",2,"Get clear on what matters most here."]],
+  "what:thought":[["mthoughts",4,"A thought isn't a fact. Watch it pass."],["turning",2,"Choose acceptance again."]],
+  "what:cant":[["radical",5,"Fighting what you can't change adds suffering."],["turning",3,"Choose acceptance, again and again."],["willing",2,"Open up instead of digging in."]],
+  "what:decide":[["problem",4,"Work it through step by step."],["proscons",3,"Weigh it out, short and long term."],["wise",2,"Let Wise Mind weigh in."]],
+  "what:body":[["please",5,"Your body may be driving this. Start there."],["soothe",3,"Care for your body first."]],
+  "urge:attack":[["stop",4,"Freeze before the words come out."],["opposite",3,"Do the opposite of attacking: step back, be kind."],["give",2,"Gentle, interested, validating."],["tip",2,"Bring the heat down."]],
+  "urge:chase":[["selfval",5,"Validate yourself before reaching for reassurance."],["facts",3,"Check whether the threat is real."],["opposite",3,"Give space instead of chasing."]],
+  "urge:withdraw":[["opposite",3,"Stay a little longer, or say when you'll come back."],["stop",2,"Pause, don't disappear."],["dearman",2,"Ask for a break with a time to come back."]],
+  "urge:escape":[["proscons",4,"Look at what escaping costs later."],["accepts",2,"Distract in a way that doesn't cost you."],["soothe",2,"Comfort without numbing."]],
+  "urge:givein":[["fast",4,"Keep your self-respect."],["dime",3,"Decide how firmly to hold your ground."],["ie-goals",2,"Remember what matters to you here."]],
+  "urge:replay":[["mthoughts",4,"Let the replay be a thought, not a fact."],["onemind",3,"Come back to just this moment."],["accepts",2,"Give your mind something else to do."]],
+  "fits:yes":[["problem",3,"The feeling fits. Change the situation if you can."]],
+  "fits:partly":[["facts",3,"Sort the facts from the story."]],
+  "fits:no":[["opposite",4,"The feeling doesn't fit. Act opposite to it."],["facts",3,"Check the facts one question at a time."]],
+  "fits:unsure":[["facts",3,"Check the facts to find out."]],
+  "need:calm":[["tip",3,"Fastest way to calm your body."],["soothe",3,"Soothe through your senses."],["wise",1,"Breathe into Wise Mind."]],
+  "need:through":[["accepts",3,"Get through the wave without making it worse."],["improve",3,"Make the moment more bearable."],["stop",1,"Pause first."]],
+  "need:ask":[["dearman",5,"Ask clearly, or say no clearly."],["dime",2,"Decide how firmly to ask."],["ie-goals",2,"Know your goal first."]],
+  "need:repair":[["give",4,"Gentle, interested, validating, easy."],["validate",3,"Help them feel understood."],["dearman",1,"Ask for what you need, kindly."]],
+  "need:accept":[["radical",4,"Accept it fully, mind and body."],["turning",2,"Choose acceptance again."],["halfsmile",2,"Let your body accept it too."]],
+  "need:self":[["fast",4,"Fair, no extra apologies, stick to your values, truthful."],["selfval",2,"Your feelings are valid."]],
+  "need:present":[["wise",3,"Come back to Wise Mind."],["observe",3,"Notice what's here right now."],["onemind",3,"One thing at a time."],["participate",2,"Throw yourself into this moment."]]
+};
+/* Shown with every result: the point of all of it is coming back to right now. */
+var PRESENCE = {
+  title:"Come back to right now",
+  items:["Feel your feet on the ground. Name one thing you see, one you hear, and one you feel.",
+    "Find one thing you're enjoying in what you're doing, even something small.",
+    "Be here with the people you love.",
+    "The story your mind is telling is a story, not a fact."]
+};

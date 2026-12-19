@@ -41,12 +41,13 @@ if (!Array.isArray(S.history)) {
 /* Private space: personal scenarios, personal notes, and worksheets.
    Kept under its own key, so it's never part of the backup shared with a partner. */
 var PKEY = "toward-private-v1";
-var P = { scenes: {}, why: {}, ws: [], prefs: {} };
+var P = { scenes: {}, why: {}, ws: [], situations: [], prefs: {} };
 try {
   var praw = localStorage.getItem(PKEY);
   if (praw) { var po = JSON.parse(praw); if (po && typeof po === "object") P = Object.assign(P, po); }
 } catch (e) {}
 if (!Array.isArray(P.ws)) P.ws = [];
+if (!Array.isArray(P.situations)) P.situations = [];
 ["scenes", "why", "prefs"].forEach(function (k) { if (!P[k] || typeof P[k] !== "object") P[k] = {}; });
 var savePTimer = null;
 function saveP() { try { localStorage.setItem(PKEY, JSON.stringify(P)); } catch (e) {} }
@@ -158,8 +159,9 @@ window.addEventListener("hashchange", function () { var v = location.hash.slice(
    Every time the screen changes, the screen you left is remembered. Back (the header button,
    a swipe from the left edge, or the phone's own back) returns to it, scrolled where you were. */
 var navStack = [], curRoute = null, navGoingBack = false, lastPop = 0;
-var ROUTE_KEYS = ["view", "session", "connect", "skillsTab", "skill", "patterns", "wsEntry", "wsType", "mod", "skillQ", "deck"];
-function screenKey(r) { return [r.view, r.session || "", r.connect, r.skillsTab || "skills", r.skill == null ? "" : r.skill, r.patterns ? 1 : 0, r.wsEntry || "", r.wsType || ""].join("|"); }
+var ROUTE_KEYS = ["view", "session", "connect", "skillsTab", "skill", "patterns", "wsEntry", "wsType", "mod", "skillQ", "deck", "ciStep", "sitId"];
+function screenKey(r) { return [r.view, r.session || "", r.connect, r.skillsTab || "skills", r.skill == null ? "" : r.skill, r.patterns ? 1 : 0, r.wsEntry || "", r.wsType || "",
+  r.skillsTab === "checkin" ? String(r.ciStep) + ":" + (r.sitId || "") : ""].join("|"); }
 function snapRoute() { var r = {}; ROUTE_KEYS.forEach(function (k) { r[k] = ui[k]; }); r.scroll = window.scrollY; return r; }
 function isEmptyWs(r) { if (!r || !r.wsEntry) return false; var e = wsFind(r.wsEntry); return !!e && !wsFilled(e); }
 function dropWs(id) { P.ws = P.ws.filter(function (x) { return x.id !== id; }); saveP(); }
@@ -185,6 +187,7 @@ function routeTitle(r) {
     if (t === "ws") { var e = r.wsEntry && wsFind(r.wsEntry); if (e) return wsDef(e.w).name; if (r.wsType && wsDef(r.wsType)) return wsDef(r.wsType).name; return "Worksheets"; }
     if (t === "cards") return "Cards";
     if (t === "history") return "History";
+    if (t === "checkin") return r.ciStep === "result" ? "Your skills" : r.ciStep === "list" ? "Past check-ins" : r.ciStep === "sit" ? "Check-in" : "Check in";
     if (r.skill != null && DBT_SKILLS[r.skill]) return DBT_SKILLS[r.skill].name;
     if (r.patterns) return "Consequences";
     return plain(r.skillQ) ? "Search" : "Skills";
@@ -203,6 +206,11 @@ function parentRoute() {
     if ((ui.skillsTab || "skills") === "skills" && ui.patterns) { r.patterns = false; return r; }
   }
   if (ui.view === "sessions" && ui.session) { r.session = null; return r; }
+  if (ui.view === "skills" && ui.skillsTab === "checkin") {
+    if (ui.ciStep === "sit") { r.ciStep = "list"; r.sitId = null; return r; }
+    if (typeof ui.ciStep === "number" && ui.ciStep > 0) { r.ciStep = ui.ciStep - 1; return r; }
+    r.skillsTab = "skills"; r.ciStep = null; return r;
+  }
   if (ui.view === "settings") { r.view = "skills"; return r; }
   return null;
 }
@@ -331,8 +339,11 @@ function vSettings() {
     '<div class="panel stack">' +
       '<h2>Private on this phone</h2>' +
       '<p>Your worksheets and personal moments live in a separate private space on this phone. They’re never part of the backup you share with your partner, and they’re never in the app’s code.</p>' +
-      '<p class="small">' + live(P.ws).length + ' worksheet' + (live(P.ws).length === 1 ? '' : 's') + ' · ' + Object.keys(P.scenes).reduce(function (n, k) { return n + (P.scenes[k] || []).length; }, 0) + ' personal moments</p>' +
+      '<p class="small">' + live(P.situations).length + ' check-in' + (live(P.situations).length === 1 ? '' : 's') + ' · ' + live(P.ws).length + ' worksheet' + (live(P.ws).length === 1 ? '' : 's') + ' · ' + Object.keys(P.scenes).reduce(function (n, k) { return n + (P.scenes[k] || []).length; }, 0) + ' personal moments</p>' +
       '<label class="btn ghost" for="importFile" style="margin:0;font-weight:700">Add a private file</label>' +
+      '<div><label for="claudeUrl">Your DBT project in Claude</label><input type="url" id="claudeUrl" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://claude.ai/project/…" value="' + esc(P.prefs.claudeUrl || "") + '">' +
+        '<p class="small">“Ask Claude” copies your check-in and opens this link. Paste it into a new chat there. Leave it blank to open a new chat instead.</p></div>' +
+      '<button class="btn ghost" data-act="ciList">Past check-ins (' + live(P.situations).length + ')</button>' +
       '<button class="btn ghost" data-act="wsExportAll">Send all worksheets to Notion</button>' +
       '<button class="btn ghost" data-act="privateExport">Export a private backup</button>' +
       '<label class="check"><input type="checkbox" data-act="prefCourse"' + (P.prefs.hideCourse ? '' : ' checked') + '><span style="text-decoration:none;color:var(--ink)">Show the TheraHive “This week” card on this phone</span></label>' +
@@ -970,6 +981,7 @@ function openDeep(sub) {
   ui.deep = true; ui.skillsTab = "skills"; ui.skill = null;
   if (sub === "cards") { ui.skillsTab = "cards"; return; }
   if (sub === "ws") { ui.skillsTab = "ws"; ui.wsEntry = null; return; }
+  if (sub === "checkin") { ui.ci = { ans: {}, ctx: "" }; ui.skillsTab = "checkin"; ui.ciStep = 0; return; }
   if (sub === "week") {
     ui.mod = S.course.mod;
     var ws = weekSkills().filter(function (k) { return !/-(intro|block|goals)$/.test(k.id); });
@@ -1052,6 +1064,7 @@ function cancelPractice() {
 
 function vSkills() {
   var t = ui.skillsTab || "skills";
+  if (t === "checkin") return '<div class="stack">' + vCheckin() + '</div>';
   var body = t === "cards" ? vCards() : t === "history" ? vPracticeHistory() : t === "ws" ? (wsFind(ui.wsEntry) ? vWsEntry(wsFind(ui.wsEntry)) : vWsList()) :
     (ui.skill != null ? vSkill(ui.skill) : ui.patterns ? vPatterns() : vSkillList());
   return '<div class="stack">' +
@@ -1141,6 +1154,7 @@ function vSkillList() {
   var m = ui.mod || S.course.mod, mod = modOf(m), cw = courseWeek();
   var q = ui.skillQ || "";
   var html = browserNote() +
+    '<button class="cibtn" data-act="ciStart"><span class="ciic" aria-hidden="true">🫧</span><span class="grow"><span class="cit">Check in</span><span class="cis">A few taps to find the skill for this moment</span></span><span aria-hidden="true" class="chev">›</span></button>' +
     '<div class="searchbox"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
       '<input type="search" id="skillQ" value="' + esc(q) + '" placeholder="Search skills: DEAR MAN, breathing, anger…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search DBT skills"></div>' +
     '<div id="skillResults" class="stack tight">' + searchHTML(q) + '</div>' +
@@ -1355,6 +1369,139 @@ function wsMarkdown(e) {
   });
   var sum = wsSummary(d, e); if (sum) L.push("_" + sum + "_", "");
   return L.join("\n").trim() + "\n";
+}
+
+/* ================= Check in: a few taps to find the skill for this moment ================= */
+function ciQ(id) { return CHECKIN_QS.filter(function (q) { return q.id === id; })[0]; }
+function ciLabel(qid, v) { var q = ciQ(qid); if (!q) return ""; var o = q.opts.filter(function (x) { return x[0] === v; })[0]; return o ? T(o[1]) : ""; }
+function ciSuggest(ans, ctx) {
+  var sc = {}, why = {};
+  var add = function (id, w, r) { if (skillIdx(id) < 0) return; sc[id] = (sc[id] || 0) + w; (why[id] = why[id] || []).push([w, r]); };
+  Object.keys(ans || {}).forEach(function (q) { (CHECKIN_RULES[q + ":" + ans[q]] || []).forEach(function (x) { add(x[0], x[1], x[2]); }); });
+  if (plain(ctx)) searchSkills(ctx).slice(0, 3).forEach(function (r) { add(r.s.id, 2, "Fits what you wrote."); });
+  var ids = Object.keys(sc).sort(function (a, b) { return sc[b] - sc[a] || skillIdx(a) - skillIdx(b); });
+  if (!ids.length) ids = ["wise", "observe"];
+  var pick = ids.slice(0, 2);
+  if (ids[2] && sc[ids[2]] >= 4 && sc[ids[2]] >= 0.75 * sc[ids[1]]) pick.push(ids[2]);
+  var first = null;
+  if (ans.int === "max") first = "tip"; else if (ans.int === "high" && pick.indexOf("tip") < 0 && pick.indexOf("stop") < 0) first = "stop";
+  if (first) { pick = [first].concat(pick.filter(function (x) { return x !== first; })).slice(0, 3); if (!why[first]) why[first] = [[1, "Strong feelings: start with your body."]]; }
+  return pick.map(function (id) {
+    var rs = (why[id] || []).slice().sort(function (a, b) { return b[0] - a[0]; });
+    var seen = {}, lines = [];
+    rs.forEach(function (x) { if (!seen[x[1]] && lines.length < 2) { seen[x[1]] = 1; lines.push(x[1]); } });
+    return { id: id, i: skillIdx(id), why: lines, first: id === first };
+  });
+}
+function sitFind(id) { return P.situations.filter(function (x) { return x.id === id && !x.deleted; })[0]; }
+function ciSaveSituation() {
+  var c = ui.ci; if (!c) return null;
+  var sug = ciSuggest(c.ans, c.ctx).map(function (x) { return x.id; });
+  var s0 = c.sid && sitFind(c.sid);
+  if (s0) { s0.ans = Object.assign({}, c.ans); s0.ctx = c.ctx; s0.sug = sug; s0.updatedAt = now(); }
+  else { s0 = { id: uid(), at: now(), updatedAt: now(), ans: Object.assign({}, c.ans), ctx: c.ctx || "", sug: sug, used: [], note: "" }; P.situations.push(s0); c.sid = s0.id; }
+  saveP(); return s0;
+}
+function presenceCard() {
+  return '<div class="panel presence stack tight"><h2 style="font-size:20px">' + esc(PRESENCE.title) + '</h2><ul class="ideas">' +
+    PRESENCE.items.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join("") + '</ul></div>';
+}
+function vCheckin() {
+  var c = ui.ci || (ui.ci = { ans: {}, ctx: "" }), st = ui.ciStep;
+  if (st === "list") return vSituations();
+  if (st === "sit") return vSituation(sitFind(ui.sitId));
+  if (st === "result") return vCiResult();
+  var n = CHECKIN_QS.length, step = typeof st === "number" ? st : 0;
+  var dots = '<div class="cidots" aria-hidden="true">' + CHECKIN_QS.concat([0]).map(function (_, k) { return '<i' + (k < step ? ' class="done"' : k === step ? ' class="on"' : '') + '></i>'; }).join("") + '</div>';
+  if (step >= n) {
+    return dots + '<h1>Anything else?</h1><p class="lead">Optional. A few words about what happened can sharpen the suggestions, and it’s saved with this check-in.</p>' +
+      '<textarea id="ciCtx" rows="4" placeholder="What happened, what you’re telling yourself, who’s there…">' + esc(c.ctx || "") + '</textarea>' +
+      '<button class="btn" data-act="ciShow">Show my skills</button>';
+  }
+  var q = CHECKIN_QS[step], cur = c.ans[q.id];
+  return dots + '<p class="small" style="font-weight:700">Check in · ' + (step + 1) + ' of ' + n + '</p><h1>' + esc(q.q) + '</h1>' +
+    '<div class="opts">' + q.opts.map(function (o) {
+      return '<button class="opt" data-act="ciPick" data-q="' + q.id + '" data-v="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '">' + esc(T(o[1])) + '</button>';
+    }).join("") + '</div>' +
+    '<button class="link" data-act="ciSkip" style="align-self:center">Skip this one</button>' +
+    (step === 0 && live(P.situations).length ? '<button class="link" data-act="ciList" style="align-self:center">Past check-ins (' + live(P.situations).length + ')</button>' : '');
+}
+function vCiResult() {
+  var c = ui.ci, sit = ciSaveSituation(), sug = ciSuggest(c.ans, c.ctx);
+  return '<h1>Your skills for right now</h1>' +
+    '<p class="lead">Tap a skill to open it. The point of every one is getting you back to the present.</p>' +
+    sug.map(function (x, k) {
+      var sk = DBT_SKILLS[x.i], wsId = SKILL_WS[sk.id], wsD = wsId ? wsDef(wsId) : null;
+      return '<div class="panel cires stack tight">' +
+        (x.first ? '<p class="small" style="font-weight:700;color:var(--b)">First</p>' : (k === 0 ? '<p class="small" style="font-weight:700">Best fit</p>' : '')) +
+        '<button class="ciskill" data-act="ciSkill" data-i="' + x.i + '"><span class="tile" aria-hidden="true">' + sk.ic + '</span><span class="grow"><span class="cit">' + esc(sk.name) + '</span><span class="small">' + esc(modOf(sk.mod).name) + '</span></span><span aria-hidden="true" class="chev">›</span></button>' +
+        x.why.map(function (w) { return '<p>' + esc(w) + '</p>'; }).join("") +
+        '<p class="small"><strong>Try it now:</strong> ' + H(sk.tryit) + '</p>' +
+        (wsD ? '<button class="link" data-act="wsNew" data-w="' + wsD.id + '" style="align-self:flex-start">' + esc(wsD.ic) + ' ' + esc(wsD.name) + ' worksheet</button>' : '') +
+        '</div>';
+    }).join("") +
+    presenceCard() +
+    '<button class="btn ghost" data-act="askClaude" data-id="' + sit.id + '">Ask Claude about this</button>' +
+    '<button class="btn" data-act="ciDone">Done</button>' +
+    '<p class="small">Saved to your private check-in log on this phone.</p>';
+}
+function sitTitle(x) { return ciLabel("feel", x.ans.feel) || ciLabel("what", x.ans.what) || "Check-in"; }
+function vSituations() {
+  var all = live(P.situations).sort(function (a, b) { return b.at - a.at; });
+  return '<h1>Past check-ins</h1><p class="lead">Your log of situations and the skills that fit. Private to this phone.</p>' +
+    '<button class="btn" data-act="ciStart">New check-in</button>' +
+    (all.length ? '<div class="stack tight">' + all.map(function (x) {
+      var names = (x.sug || []).map(function (id) { var j = skillIdx(id); return j < 0 ? "" : DBT_SKILLS[j].name; }).filter(Boolean).join(", ");
+      var ctx = (x.ctx || "").trim(); if (ctx.length > 70) ctx = ctx.slice(0, 68) + "…";
+      return '<button class="cardbtn" data-act="sitOpen" data-id="' + x.id + '"><span style="font-weight:700">' + esc(sitTitle(x)) + '</span>' +
+        '<span class="small">' + esc(fmtDate(ymd(new Date(x.at)))) + ' · ' + fmtTime(x.at) + (names ? ' · ' + esc(names) : '') + '</span>' + (ctx ? '<span class="small">' + esc(ctx) + '</span>' : '') + '</button>';
+    }).join("") + '</div>' : '<p class="small">No check-ins yet.</p>') +
+    (all.length ? '<button class="btn ghost" data-act="sitExportAll">Send all to Notion</button>' : '');
+}
+function vSituation(x) {
+  if (!x) return '<p>This check-in was deleted.</p>';
+  var rows = CHECKIN_QS.map(function (q) { var l = ciLabel(q.id, x.ans[q.id]); return l ? '<div class="sitrow"><span class="lab">' + esc(T(q.q)) + '</span>' + esc(l) + '</div>' : ''; }).join("");
+  return '<p class="small" style="font-weight:700">' + esc(fmtDate(ymd(new Date(x.at)))) + ' · ' + fmtTime(x.at) + '</p><h1>' + esc(sitTitle(x)) + '</h1>' +
+    '<div class="panel stack tight">' + rows + (x.ctx ? '<div class="sitrow"><span class="lab">More context</span>' + esc(x.ctx).replace(/\n/g, "<br>") + '</div>' : '') + '</div>' +
+    '<div class="panel stack tight"><h2 style="font-size:19px">Skills that fit</h2><div class="chips">' + (x.sug || []).map(function (id) {
+      var j = skillIdx(id); return j < 0 ? '' : '<button class="chip" data-act="ciSkill" data-i="' + j + '" aria-pressed="' + ((x.used || []).indexOf(id) >= 0) + '">' + esc(DBT_SKILLS[j].name) + '</button>';
+    }).join("") + '</div><p class="small">Highlighted: the ones you opened.</p></div>' +
+    '<div><label for="sitNote">What helped?</label><textarea id="sitNote" data-sitnote="' + x.id + '" rows="3" placeholder="What you tried and how it went">' + esc(x.note || "") + '</textarea></div>' +
+    '<button class="btn ghost" data-act="askClaude" data-id="' + x.id + '">Ask Claude about this</button>' +
+    (navigator.share ? '<button class="btn ghost" data-act="sitShare" data-id="' + x.id + '">Send to Notion</button>' : '') +
+    '<button class="btn ghost" data-act="sitCopy" data-id="' + x.id + '">Copy</button>' +
+    '<button class="btn danger" data-act="sitDel" data-id="' + x.id + '">Delete this check-in</button>';
+}
+function sitLines(x) {
+  var L = [];
+  CHECKIN_QS.forEach(function (q) { var l = ciLabel(q.id, x.ans[q.id]); if (l) L.push("**" + T(q.q) + "** " + l); });
+  if ((x.ctx || "").trim()) L.push("**More context:** " + x.ctx.trim());
+  var names = function (arr) { return (arr || []).map(function (id) { var j = skillIdx(id); return j < 0 ? "" : DBT_SKILLS[j].name; }).filter(Boolean).join(", "); };
+  if ((x.sug || []).length) L.push("**Toward suggested:** " + names(x.sug));
+  if ((x.used || []).length) L.push("**Opened:** " + names(x.used));
+  if ((x.note || "").trim()) L.push("**What helped:** " + x.note.trim());
+  return L;
+}
+function sitMarkdown(x) {
+  return "# Check-in · " + fmtDate(ymd(new Date(x.at))) + ", " + fmtTime(x.at) + "\n\n" + sitLines(x).join("  \n") + "\n";
+}
+function claudePrompt(x) {
+  return "DBT check-in from Toward, " + fmtDate(ymd(new Date(x.at))) + " at " + fmtTime(x.at) + "\n\n" + sitLines(x).join("\n").replace(/\*\*/g, "") +
+    "\n\nHelp me get back to the present. Confirm the best skill for this moment and walk me through it one step at a time. Then draft the matching worksheet for my log.";
+}
+function claudeLink() {
+  var u = String(P.prefs.claudeUrl || "").trim();
+  return /^https:\/\/claude\.ai\//.test(u) ? u : "https://claude.ai/new";
+}
+function copyNow(text) {
+  /* Copy inside the tap itself, so the phone allows it before we open Claude. */
+  var ok = false;
+  try {
+    var ta = document.createElement("textarea"); ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length); ok = document.execCommand("copy"); ta.remove();
+  } catch (e) {}
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).catch(function () {}); ok = true; } } catch (e) {}
+  return ok;
 }
 
 /* Where you are in the TheraHive course */
@@ -1580,6 +1727,18 @@ function shareOrDownload(filename, text, type) {
     '.caution{background:var(--b-soft);border-radius:12px;padding:12px 14px;font-size:15px;margin:0}' +
     '.banner{background:var(--b-soft);border-radius:12px;padding:12px 14px}' +
     '.seg.four button{font-size:14px;padding:0 4px}' +
+    '.cibtn{display:flex;align-items:center;gap:14px;width:100%;text-align:left;border:0;border-radius:18px;padding:16px 18px;background:var(--a);color:#fff;font:inherit;cursor:pointer;min-height:72px}' +
+    '.cibtn .ciic{font-size:28px;line-height:1}.cibtn .grow{display:flex;flex-direction:column;gap:2px}.cibtn .cit{font-weight:700;font-size:19px}.cibtn .cis{font-size:15px;opacity:.9}.cibtn .chev{font-size:28px;opacity:.8}' +
+    '.cibtn:active{transform:scale(.99);opacity:.92}' +
+    '.cidots{display:flex;gap:6px}.cidots i{flex:1;height:4px;border-radius:2px;background:var(--line)}.cidots i.done{background:var(--a)}.cidots i.on{background:var(--b)}' +
+    '.opts{display:flex;flex-direction:column;gap:10px}' +
+    '.opt{width:100%;text-align:left;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);font:inherit;font-size:17px;border-radius:14px;padding:14px 16px;min-height:56px;cursor:pointer}' +
+    '.opt[aria-pressed=true]{border-color:var(--a);background:var(--a-soft);font-weight:700}' +
+    '.opt:active{background:var(--sunk)}' +
+    '.ciskill{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;background:transparent;font:inherit;color:var(--ink);padding:0;cursor:pointer}' +
+    '.ciskill .grow{display:flex;flex-direction:column}.ciskill .cit{font-weight:700;font-size:20px;color:var(--a)}.ciskill .chev{font-size:26px;color:var(--muted)}' +
+    '.cires p{margin:0}.presence{background:var(--b-soft)}' +
+    '.sitrow{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-top:1px solid var(--line)}.sitrow:first-child{border-top:0;padding-top:0}' +
     '.searchbox{display:flex;align-items:center;gap:10px;background:var(--surface);border:1.5px solid var(--line);border-radius:14px;padding:0 14px;min-height:52px;color:var(--muted)}' +
     '.searchbox:focus-within{border-color:var(--focus);box-shadow:0 0 0 3px var(--focus-soft, transparent)}' +
     '.searchbox input{flex:1;border:0;background:transparent;font:inherit;font-size:17px;color:var(--ink);padding:12px 0;outline:none;min-width:0;-webkit-appearance:none;appearance:none}' +
@@ -1607,6 +1766,49 @@ var A = {
     setView(v);
   },
   back: function () { goBack(); },
+  ciStart: function () {
+    ui.ci = { ans: {}, ctx: "" }; ui.skillsTab = "checkin"; ui.ciStep = 0; ui.sitId = null;
+    if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); }
+  },
+  ciPick: function (b) {
+    if (!ui.ci) ui.ci = { ans: {}, ctx: "" };
+    ui.ci.ans[b.dataset.q] = b.dataset.v; tap();
+    b.setAttribute("aria-pressed", "true");
+    setTimeout(function () { ui.ciStep = (typeof ui.ciStep === "number" ? ui.ciStep : 0) + 1; render(); window.scrollTo(0, 0); }, 120);
+  },
+  ciSkip: function () {
+    var q = CHECKIN_QS[ui.ciStep]; if (q && ui.ci) delete ui.ci.ans[q.id];
+    ui.ciStep = (typeof ui.ciStep === "number" ? ui.ciStep : 0) + 1; render(); window.scrollTo(0, 0);
+  },
+  ciShow: function () { var t = $("ciCtx"); if (t && ui.ci) ui.ci.ctx = t.value; ui.ciStep = "result"; render(); window.scrollTo(0, 0); },
+  ciDone: function () { ui.ci = null; ui.ciStep = null; ui.skillsTab = "skills"; ui.skill = null; render(); window.scrollTo(0, 0); toast("Saved to your check-ins"); },
+  ciList: function () { ui.skillsTab = "checkin"; ui.ciStep = "list"; ui.sitId = null; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
+  ciSkill: function (b) {
+    var i = +b.dataset.i, id = DBT_SKILLS[i] && DBT_SKILLS[i].id;
+    var x = ui.ciStep === "sit" ? sitFind(ui.sitId) : (ui.ci && ui.ci.sid ? sitFind(ui.ci.sid) : null);
+    if (x && id && (x.used || (x.used = [])).indexOf(id) < 0) { x.used.push(id); x.updatedAt = now(); saveP(); }
+    ui.skillsTab = "skills"; ui.patterns = false; ui.skill = i; render(); window.scrollTo(0, 0);
+  },
+  sitOpen: function (b) { ui.skillsTab = "checkin"; ui.ciStep = "sit"; ui.sitId = b.dataset.id; render(); window.scrollTo(0, 0); },
+  sitDel: function (b) {
+    var x = sitFind(b.dataset.id); if (!x) return;
+    ask("Delete this check-in? This can’t be undone.", "Delete", function () { x.deleted = true; x.ans = {}; x.ctx = ""; x.note = ""; x.updatedAt = now(); saveP(); goBack(); toast("Deleted"); });
+  },
+  sitShare: function (b) { var x = sitFind(b.dataset.id); if (!x) return; navigator.share({ title: "Check-in · " + fmtDate(ymd(new Date(x.at))), text: sitMarkdown(x) }).catch(function () {}); },
+  sitCopy: function (b) { var x = sitFind(b.dataset.id); if (!x) return; openCopySheet("Copy for Notion", sitMarkdown(x), "Paste into your Situations database in Notion, or any page."); },
+  sitExportAll: function () {
+    var all = live(P.situations).sort(function (a, b) { return a.at - b.at; });
+    if (!all.length) { toast("No check-ins yet"); return; }
+    shareOrDownload("toward-check-ins-" + ymd() + ".md", all.map(sitMarkdown).join("\n---\n\n"), "text/markdown");
+  },
+  askClaude: function (b) {
+    var x = sitFind(b.dataset.id); if (!x) return;
+    var text = claudePrompt(x), url = claudeLink();
+    var copied = copyNow(text);
+    var w = null; try { w = window.open(url, "_blank"); } catch (e) {}
+    if (!w) location.href = url;
+    toast(copied ? "Copied. Paste it into the new chat." : "Opening Claude…");
+  },
   setupSave: function () {
     var p1 = $("s-p1").value.trim(), p2 = $("s-p2").value.trim();
     if (!p1 || !p2) { $("s-err").classList.remove("hidden"); return; }
@@ -1626,7 +1828,7 @@ var A = {
   erase: function () {
     ask("Erase everything in the app on this phone and start over? This can’t be undone.", "Erase and start over", function () {
       try { localStorage.removeItem(KEY); localStorage.removeItem(PKEY); } catch (e) {}
-      P = { scenes: {}, why: {}, ws: [], prefs: {} };
+      P = { scenes: {}, why: {}, ws: [], situations: [], prefs: {} };
       S = BLANK(); ui.run = null; ui.justDone = null; setView("setup");
     });
   },
@@ -1766,7 +1968,7 @@ var A = {
     shareOrDownload("toward-worksheets-" + ymd() + ".md", all.map(wsMarkdown).join("\n---\n\n"), "text/markdown");
   },
   privateExport: function () {
-    var data = JSON.stringify({ app: "toward-private", v: 1, exportedAt: new Date().toISOString(), scenes: P.scenes, why: P.why, ws: P.ws }, null, 2);
+    var data = JSON.stringify({ app: "toward-private", v: 1, exportedAt: new Date().toISOString(), scenes: P.scenes, why: P.why, ws: P.ws, situations: P.situations, prefs: { claudeUrl: P.prefs.claudeUrl || "" } }, null, 2);
     shareOrDownload("toward-private-" + ymd() + ".json", data, "application/json");
   },
   courseEdit: function () { openCourseSheet(); },
@@ -1849,6 +2051,9 @@ document.addEventListener("input", function (e) {
   var t = e.target;
   if (t.id === "cStart") cWkLabel();
   if (t.id === "skillQ") { onSkillSearch(t); return; }
+  if (t.id === "ciCtx" && ui.ci) { ui.ci.ctx = t.value; return; }
+  if (t.dataset.sitnote) { var sx = sitFind(t.dataset.sitnote); if (sx) { sx.note = t.value; sx.updatedAt = now(); savePSoon(); } return; }
+  if (t.id === "claudeUrl") { P.prefs.claudeUrl = t.value.trim(); savePSoon(); return; }
   if (t.dataset.wsf) { var we = wsFind(ui.wsEntry); if (we) { we.v[t.dataset.wsf] = t.value; we.updatedAt = now(); savePSoon(); } }
   if (t.dataset.bind) { bindValue(t); saveSoon(); }
 });
@@ -1886,6 +2091,12 @@ function mergeP(inc) {
     if (!map[x.id] || (x.updatedAt || 0) > (map[x.id].updatedAt || 0)) map[x.id] = x;
   });
   P.ws = Object.keys(map).map(function (id) { return map[id]; });
+  var smap = {}; P.situations.forEach(function (x) { smap[x.id] = x; });
+  (Array.isArray(inc.situations) ? inc.situations : []).forEach(function (x) {
+    if (x && x.id && (!smap[x.id] || (x.updatedAt || 0) > (smap[x.id].updatedAt || 0))) smap[x.id] = x;
+  });
+  P.situations = Object.keys(smap).map(function (id) { return smap[id]; });
+  if (inc.prefs && inc.prefs.claudeUrl && !P.prefs.claudeUrl) P.prefs.claudeUrl = inc.prefs.claudeUrl;
   toast("Private file added" + (nScenes ? ": " + nScenes + " personal moments" : ""));
 }
 function merge(inc) {
@@ -1916,7 +2127,7 @@ function merge(inc) {
 /* Emergency reset: open the app's link with #reset at the end to erase this phone and start over. */
 function hardReset() {
   try { localStorage.removeItem(KEY); localStorage.removeItem(PKEY); } catch (e) {}
-  P = { scenes: {}, why: {}, ws: [], prefs: {} };
+  P = { scenes: {}, why: {}, ws: [], situations: [], prefs: {} };
   S = BLANK(); ui.run = null; ui.justDone = null; ui.session = null;
   history.replaceState(null, "", "#setup");
 }
