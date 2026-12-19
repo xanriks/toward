@@ -127,3 +127,35 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .x{border:0;background:transparent;color:var(--muted);width:36px;height:36px;border-radius:10px;cursor:pointer;font-size:20px;flex:none}
 .hidden{display:none !important}
 @media (prefers-reduced-motion:reduce){.bar > i{transition:none}}
+
+/* Learning that grows with you: collapsible panels, the practice ladder, week plans, tables */
+details > summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;font-weight:700}
+details > summary::-webkit-details-marker{display:none}
+details > summary::after{content:"";flex:none;width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin:0 4px 4px auto}
+details[open] > summary::after{transform:rotate(-135deg);margin-bottom:-4px}
+details.more > summary{font-family:Literata,Georgia,"Times New Roman",serif;font-weight:600;font-size:19px}
+details.more[open] > summary{margin-bottom:8px}
+.learn p + p{margin-top:2px}
+.lvlbar{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.lvlbar span{height:8px;border-radius:999px;background:var(--line)}
+.lvlbar span.on{background:var(--b)}
+.nextp{background:var(--b-soft);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.nextp .lab{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--b)}
+.nextp p{margin:0}
+details.lvl{border-top:1px solid var(--line);padding:2px 0}
+details.lvl > summary > span:first-child{flex:1}
+details.lvl .ideas{margin-top:6px}
+details.lvl.here > summary{color:var(--ink)}
+details.lvl:not(.here) > summary{color:var(--muted)}
+.note{border-radius:14px;padding:12px 14px;background:var(--ok-soft)}
+.note.warn{background:var(--sunk)}
+.note .link{padding:4px 0;min-height:0}
+.weekplan{background:var(--sunk);border-radius:14px;padding:10px 14px}
+details.weekplan > summary > span:first-child{flex:1}
+.weekplan .check{padding:6px 0}
+.nextfor{border:1.5px solid var(--b)}
+.tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.pairs{width:100%;border-collapse:collapse;font-size:15px;line-height:1.4}
+table.pairs th,table.pairs td{text-align:left;vertical-align:top;padding:8px 8px 8px 0;border-bottom:1px solid var(--line)}
+table.pairs thead th{font-size:13px;color:var(--muted);font-weight:700}
+table.pairs tbody th{font-weight:700}

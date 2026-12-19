@@ -1007,6 +1007,105 @@ function practiceName(x) {
 function practiceCount(id) { return practices(now() - 7 * 24 * 3600 * 1000).filter(function (x) { return (SKILL_ALIASES[x.skill] || x.skill) === id; }).length; }
 function practiceMinutes(list) { return Math.round(list.reduce(function (t, x) { return t + (x.seconds || 0); }, 0) / 60); }
 
+/* ===== Learning that grows with you =====
+   Each skill has a three-level practice ladder (SKILL_LEVELS and SKILL_LEARN in content.js).
+   A person moves up as they log practice of that skill on this phone (LEVEL_AT), and can move up
+   or back themselves (kept in the private space). Their "Helpful?" ratings steer the hints. */
+var LEVEL_AT = [0, 3, 8];
+function learnOf(s) { return (typeof SKILL_LEARN !== "undefined" && SKILL_LEARN[s.id]) || {}; }
+function myPracticesOf(id) {
+  var me = ME();
+  return practices(0).filter(function (x) { return x.kind !== "cards" && (SKILL_ALIASES[x.skill] || x.skill) === id && (x.who || me) === me; })
+    .sort(function (a, b) { return a.at - b.at; });
+}
+function skillLevel(id) {
+  var list = myPracticesOf(id), n = list.length;
+  var nat = n >= LEVEL_AT[2] ? 2 : n >= LEVEL_AT[1] ? 1 : 0;
+  var ov = P.prefs.lvl ? P.prefs.lvl[id] : null, set = ov === 0 || ov === 1 || ov === 2;
+  var lvl = set ? ov : nat;
+  var rated = list.filter(function (x) { return typeof x.helpful === "number"; }).slice(-3);
+  var avg = rated.length ? rated.reduce(function (t, x) { return t + x.helpful; }, 0) / rated.length : null;
+  return { lvl: lvl, set: set, n: n, toNext: !set && lvl < 2 ? Math.max(0, LEVEL_AT[lvl + 1] - n) : 0, avg: avg, rated: rated.length };
+}
+/* The practice to suggest next: it rotates through the current level's list as practice gets logged. */
+function nextPractice(s, L) {
+  L = L || skillLevel(s.id);
+  var items = (learnOf(s).levels || [])[L.lvl] || [];
+  return items.length ? items[L.n % items.length] : "";
+}
+function setLvl(id, d) {
+  var v = Math.max(0, Math.min(2, skillLevel(id).lvl + d));
+  P.prefs.lvl = P.prefs.lvl || {}; P.prefs.lvl[id] = v; saveP(); render();
+  toast("Level: " + SKILL_LEVELS[v].name);
+}
+/* A practice plan for each TheraHive week. Ticked tasks are kept on this phone only. */
+function weekPlanBlock(m, w, open) {
+  if (typeof DBT_WEEKS === "undefined") return "";
+  var key = m + "-" + w, p = DBT_WEEKS[key]; if (!p) return "";
+  var done = (P.prefs.wk && P.prefs.wk[key]) || {};
+  var nDone = p.tasks.filter(function (_, i) { return done[i]; }).length;
+  var count = '<span class="small" data-wkc="' + key + '">' + nDone + ' of ' + p.tasks.length + ' done</span>';
+  var inner = '<p><strong>Goal:</strong> ' + H(p.goal) + '</p><div>' + p.tasks.map(function (t, i) {
+    return '<label class="check"><input type="checkbox" data-act="weekTask" data-k="' + key + '" data-n="' + i + '"' + (done[i] ? ' checked' : '') + '><span>' + H(t) + '</span></label>';
+  }).join("") + '</div>';
+  if (open) return '<div class="weekplan stack tight"><div class="between"><span style="font-weight:700">This week’s practice plan</span>' + count + '</div>' + inner + '</div>';
+  return '<details class="weekplan"><summary><span>Week ' + w + ' practice plan</span>' + count + '</summary><div class="stack tight">' + inner + '</div></details>';
+}
+function learnBlock(s, L) {
+  var lr = learnOf(s).learn; if (!lr || !lr.length) return "";
+  var body = lr.map(function (x) { return '<p>' + H(x) + '</p>'; }).join("");
+  if (L.n < LEVEL_AT[1]) return '<div class="panel learn stack tight"><h2 style="font-size:19px">Understand it</h2>' + body + '</div>';
+  return '<details class="panel more learn"><summary>Understand it</summary><div class="stack tight">' + body + '</div></details>';
+}
+function tableBlock(t) {
+  if (!t) return "";
+  return '<div class="panel stack tight"><h2 style="font-size:19px">' + esc(t.title) + '</h2><div class="tablewrap"><table class="pairs"><thead><tr>' +
+    t.head.map(function (h) { return '<th scope="col">' + esc(h) + '</th>'; }).join("") + '</tr></thead><tbody>' +
+    t.rows.map(function (r) { return '<tr>' + r.map(function (c, j) { return j ? '<td>' + esc(c) + '</td>' : '<th scope="row">' + esc(c) + '</th>'; }).join("") + '</tr>'; }).join("") +
+    '</tbody></table></div>' + (t.note ? '<p class="small">' + esc(t.note) + '</p>' : '') + '</div>';
+}
+function ladderBlock(s, L) {
+  var lv = learnOf(s).levels; if (!lv) return "";
+  var cur = SKILL_LEVELS[L.lvl];
+  var status = L.n + ' practice' + (L.n === 1 ? '' : 's') + ' logged' +
+    (L.toNext ? ', ' + L.toNext + ' more to reach ' + SKILL_LEVELS[L.lvl + 1].name : L.lvl === 2 && !L.set ? ', top level reached' : '') +
+    (L.set ? '. You chose this level.' : '.');
+  var note = '';
+  if (L.rated >= 2 && L.avg <= 2) note = '<div class="note warn"><strong>This hasn’t felt very helpful lately.</strong> That’s useful to know. Look at “If it’s not working” below, go back to an easier practice, or bring it to your live session.</div>';
+  else if (L.rated >= 2 && L.avg >= 4 && L.lvl < 2) note = '<div class="note"><strong>This is working for you.</strong> Ready for the next level? <button class="link" data-act="lvlUp" data-id="' + s.id + '">Move up to ' + esc(SKILL_LEVELS[L.lvl + 1].name) + '</button></div>';
+  var rungs = lv.map(function (items, k) {
+    var here = k === L.lvl;
+    return '<details class="lvl' + (here ? ' here' : '') + '"' + (here ? ' open' : '') + '><summary><span>' + (k + 1) + '. ' + esc(SKILL_LEVELS[k].name) + '</span>' +
+      (here ? '<span class="tag flag">You’re here</span>' : k < L.lvl ? '<span class="tag plain">Done</span>' : '') + '</summary>' +
+      '<p class="small">' + esc(SKILL_LEVELS[k].hint) + '</p><ul class="ideas">' + items.map(function (x) { return '<li>' + H(x) + '</li>'; }).join("") + '</ul></details>';
+  }).join("");
+  return '<div class="panel ladder stack tight"><h2 style="font-size:19px">Your practice ladder</h2>' +
+    '<div class="lvlbar" aria-hidden="true">' + [0, 1, 2].map(function (k) { return '<span' + (k <= L.lvl ? ' class="on"' : '') + '></span>'; }).join("") + '</div>' +
+    '<p class="small"><strong>Level ' + (L.lvl + 1) + ' of 3: ' + esc(cur.name) + '.</strong> ' + esc(status) + '</p>' +
+    '<div class="nextp"><span class="lab">Your next practice</span><p>' + H(nextPractice(s, L)) + '</p><p class="small">Do it, then log it below. The next suggestion changes each time you log.</p></div>' +
+    note + '<div>' + rungs + '</div>' +
+    '<div class="row">' + (L.lvl > 0 ? '<button class="btn ghost" data-act="lvlDown" data-id="' + s.id + '">Back a level</button>' : '<span></span>') +
+      (L.lvl < 2 ? '<button class="btn ghost" data-act="lvlUp" data-id="' + s.id + '">Move up a level</button>' : '<span></span>') + '</div>' +
+    (L.set ? '<button class="link" data-act="lvlAuto" data-id="' + s.id + '" style="align-self:center">Let my practice set the level again</button>' : '') +
+    '<p class="small">You move up as you log this skill: ' + esc(SKILL_LEVELS[1].name) + ' after ' + LEVEL_AT[1] + ' practices, ' + esc(SKILL_LEVELS[2].name) + ' after ' + LEVEL_AT[2] + '. Your “Helpful?” ratings shape the tips here.</p></div>';
+}
+function stuckBlock(s, L) {
+  var st = learnOf(s).stuck; if (!st || !st.length) return "";
+  var open = L.rated >= 2 && L.avg <= 2;
+  return '<details class="panel more"' + (open ? ' open' : '') + '><summary>If it’s not working</summary><ul class="ideas">' +
+    st.map(function (x) { return '<li>' + H(x) + '</li>'; }).join("") + '</ul></details>';
+}
+function levelsPanel() {
+  var rows = [];
+  DBT_SKILLS.forEach(function (s, i) { var L = skillLevel(s.id); if (L.n || L.set) rows.push({ s: s, i: i, L: L }); });
+  if (!rows.length) return "";
+  rows.sort(function (a, b) { return b.L.lvl - a.L.lvl || b.L.n - a.L.n; });
+  return '<div class="panel stack tight"><h2>Your skills</h2><p class="small">Where each skill stands, from your own practice on this phone. Tap one to see your next practice.</p>' + rows.map(function (r) {
+    return '<button class="cardbtn" data-act="openSkill" data-i="' + r.i + '"><span class="between" style="width:100%"><span style="font-weight:700">' + r.s.ic + ' ' + esc(r.s.name) + '</span><span class="tag ' + (r.L.lvl === 2 ? 'flag' : 'plain') + '">' + esc(SKILL_LEVELS[r.L.lvl].name) + '</span></span>' +
+      '<span class="small">' + r.L.n + ' practice' + (r.L.n === 1 ? '' : 's') + (r.L.avg != null ? ' · recent helpfulness ' + (Math.round(r.L.avg * 10) / 10) + ' of 5' : '') + '</span></button>';
+  }).join("") + '</div>';
+}
+
 function chime() {
   try {
     if (!audioCtx) return;
@@ -1077,12 +1176,24 @@ function skillCard(s, i) {
   var n = practiceCount(s.id);
   return '<button class="cardbtn skillcard" data-act="openSkill" data-i="' + i + '"><span class="tile" aria-hidden="true">' + s.ic + '</span>' +
     '<span class="grow"><span style="font-weight:700">' + esc(s.name) + '</span><span class="clamp">' + H(s.one) + '</span>' +
-    (n ? '<span class="tag flag" style="align-self:flex-start">Practiced ' + n + '× this week</span>' : '') + '</span></button>';
+    tagsRow(s, n) + '</span></button>';
+}
+function tagsRow(s, n) {
+  var L = skillLevel(s.id);
+  var tags = (n ? '<span class="tag flag">Practiced ' + n + '× this week</span>' : '') + (L.n || L.set ? '<span class="tag plain">' + esc(SKILL_LEVELS[L.lvl].name) + '</span>' : '');
+  return tags ? '<span style="display:flex;gap:6px;flex-wrap:wrap">' + tags + '</span>' : '';
 }
 function browserNote() {
   if (!ui.deep || isStandalone) return '';
   return '<div class="banner small">You opened this in the browser. Read and practice here, then log it in the Toward app on your Home Screen so it saves to your history.' +
     (S.setup.p1 && S.setup.p2 ? '' : ' (This browser copy isn’t set up.)') + '</div>';
+}
+/* Of this week's skills, the one practiced least, with its next practice. */
+function nextForYou(ws) {
+  var best = null;
+  ws.forEach(function (k) { var L = skillLevel(k.id); if (learnOf(k).levels && (!best || L.n < best.L.n)) best = { k: k, L: L }; });
+  if (!best) return "";
+  return '<button class="cardbtn nextfor" data-act="openSkill" data-i="' + skillIdx(best.k.id) + '"><span class="small" style="font-weight:700">Next for you · ' + esc(best.k.name) + ' · ' + esc(SKILL_LEVELS[best.L.lvl].name) + '</span><span>' + H(nextPractice(best.k, best.L)) + '</span></button>';
 }
 function thisWeekCard() {
   if (P.prefs.hideCourse) return '';
@@ -1090,6 +1201,8 @@ function thisWeekCard() {
   var days = has ? Math.round((parseYmd(S.course.start) - parseYmd(ymd())) / 86400000) : 0;
   var head = !has ? cm.name + ' · Week 1' : cw < 1 ? cm.name + ' · starts ' + fmtDate(S.course.start) : cw > cm.weeks ? cm.name + ' · finished' : cm.name + ' · Week ' + cw + ' of ' + cm.weeks;
   var cards = ws.length ? '<div class="stack tight">' + ws.map(function (k) { return skillCard(k, skillIdx(k.id)); }).join("") + '</div>' : '<p class="small">Nothing listed for this week.</p>';
+  var pw = !has || cw < 1 ? 1 : cw;
+  if (pw <= cm.weeks) cards += nextForYou(ws) + weekPlanBlock(S.course.mod, pw, true);
   var body = !has ? '<p class="small">No start date yet. Add your week 1 date when you know it, and this card moves forward on its own every week. Until then, here’s a preview of week 1.</p>' + cards +
       '<button class="btn ghost" data-act="courseEdit">Add the week 1 date</button>' :
     cw < 1 ? '<p class="small">Starts in ' + days + ' day' + (days === 1 ? '' : 's') + '. Here’s a preview of week 1.</p>' + cards :
@@ -1103,6 +1216,9 @@ function skillText(s) {
   var parts = [s.name, V(s.one), SKILL_WHEN[s.id], V(s.tryit), V(s.check), s.g, modOf(s.mod).name, SKILL_KEYWORDS[s.id]];
   (s.steps || []).forEach(function (st) { parts.push(st[1] + " " + V(st[2])); });
   (s.how || []).concat(s.ideas || []).forEach(function (x) { parts.push(V(x)); });
+  var lr = learnOf(s);
+  (lr.learn || []).concat(lr.stuck || []).forEach(function (x) { parts.push(V(x)); });
+  (lr.levels || []).forEach(function (a) { a.forEach(function (x) { parts.push(V(x)); }); });
   DBT_BEHAVIORS.forEach(function (b) { if (b.skills.indexOf(s.id) >= 0) parts.push(b.name); });
   (P.scenes[s.id] || []).forEach(function (m) { parts.push(m.t + " " + (m.sign || "")); });
   return plain(parts.join(" "));
@@ -1174,7 +1290,7 @@ function vSkillList() {
     if (grp !== last) {
       if (last) html += '</div>';
       var now_ = s.wk && m === S.course.mod && s.wk === cw;
-      html += '<h3 class="grouplab">' + (s.wk ? 'Week ' + s.wk : esc(s.g)) + (now_ ? ' <span class="tag flag">This week</span>' : '') + '</h3><div class="skillgrid">';
+      html += '<h3 class="grouplab">' + (s.wk ? 'Week ' + s.wk : esc(s.g)) + (now_ ? ' <span class="tag flag">This week</span>' : '') + '</h3>' + (s.wk ? weekPlanBlock(m, s.wk, false) : '') + '<div class="skillgrid">';
       last = grp;
     }
     html += skillCard(s, i);
@@ -1201,7 +1317,7 @@ function vSkill(i) {
   var s = DBT_SKILLS[i], mod = modOf(s.mod);
   var same = []; DBT_SKILLS.forEach(function (k, j) { if (k.mod === s.mod) same.push(j); });
   var at = same.indexOf(i), pi = at > 0 ? same[at - 1] : null, ni = at < same.length - 1 ? same[at + 1] : null;
-  var n = practiceCount(s.id);
+  var n = practiceCount(s.id), LV = skillLevel(s.id);
   var h2 = function (t) { return '<h2 style="font-size:19px">' + t + '</h2>'; };
   var mine = P.scenes[s.id] || [];
   var beh = DBT_BEHAVIORS.filter(function (b) { return b.skills.indexOf(s.id) >= 0; });
@@ -1211,6 +1327,7 @@ function vSkill(i) {
     '<div class="skilltop"><span class="tile big" aria-hidden="true">' + s.ic + '</span><div><p class="small" style="font-weight:700">' + esc(mod.name) + (s.wk ? ' · Week ' + s.wk : '') + '</p><h1>' + esc(s.name) + '</h1></div></div>' +
     '<p class="lead" style="color:var(--ink)">' + H(s.one) + '</p>' +
     (s.states ? '<div class="minds"><div><strong>Reasonable</strong><span>Cool, logic only</span></div><div class="wise"><strong>Wise</strong><span>Both</span></div><div><strong>Emotion</strong><span>Hot, urges</span></div></div>' : '') +
+    learnBlock(s, LV) +
     (SKILL_WHEN[s.id] ? '<div class="panel when stack tight">' + h2("When to use it") + '<p>' + H(SKILL_WHEN[s.id]) + '</p></div>' : '') +
     (mine.length ? '<div class="panel mine stack tight">' + h2("My moments") + '<p class="small">Private to this phone. Real times this skill fits, and the signs it’s needed.</p>' +
       mine.map(function (m) {
@@ -1222,6 +1339,7 @@ function vSkill(i) {
       return '<div class="step"><span class="key" aria-hidden="true">' + esc(st[0]) + '</span><div><strong>' + esc(st[1]) + '</strong><p>' + H(st[2]) + '</p></div></div>';
     }).join("") + '</div></div>' : '') +
     (s.how ? '<div class="panel stack tight">' + h2(s.steps ? "Also" : "How to do it") + '<ol class="ideas">' + s.how.map(function (x) { return '<li>' + H(x) + '</li>'; }).join("") + '</ol></div>' : '') +
+    tableBlock(s.table) +
     (s.script ? '<div class="panel stack tight">' + h2("Example") + '<p class="script">' + H(s.script) + '</p></div>' : '') +
     (s.caution ? '<p class="caution">' + H(s.caution) + '</p>' : '') +
     (beh.length ? '<div class="panel stack tight">' + h2("Short- and long-term") + '<p class="small">What this skill can replace: what each behavior gives you now, and what it can cost over time.</p>' +
@@ -1230,8 +1348,10 @@ function vSkill(i) {
     (wsD ? '<button class="btn" data-act="wsNew" data-w="' + wsD.id + '">' + esc(wsD.ic) + ' Fill out: ' + esc(wsD.name) + '</button>' +
       (wsN ? '<button class="link" data-act="wsShowType" data-w="' + wsD.id + '" style="align-self:center">' + wsN + ' saved</button>' : '') : '') +
     (link ? '<a class="btn ghost" href="' + esc(link.url) + '" target="_blank" rel="noopener">' + esc(link.label) + ' ↗</a>' : '') +
+    ladderBlock(s, LV) +
     '<div class="panel stack tight">' + h2("Why it helps") + '<p>' + H(P.why[s.id] || s.why) + '</p></div>' +
     '<div class="panel stack tight">' + h2("Practice ideas") + '<ul class="ideas">' + s.ideas.map(function (x) { return '<li>' + H(x) + '</li>'; }).join("") + '</ul></div>' +
+    stuckBlock(s, LV) +
     '<div class="panel stack tight">' + h2("Self-check") + '<p style="font-family:Literata,Georgia,serif;font-size:18px">' + H(s.check) + '</p></div>' +
     '<button class="btn ghost" data-act="logPractice" data-i="' + i + '">Already practiced? Log it without the timer</button>' +
     (n ? '<p class="small" style="text-align:center">Practiced ' + n + '× in the past week</p>' : '') +
@@ -1588,6 +1708,7 @@ function vPracticeHistory() {
   });
   return '<div class="stack tight"><h1>Practice history</h1></div>' +
     '<div class="panel stack tight"><h2>Past 7 days</h2><p><strong>' + practiceMinutes(wk) + ' min</strong> across ' + wk.length + ' practice' + (wk.length === 1 ? '' : 's') + '.</p>' + (bars || '<p class="small">Nothing this week yet.</p>') + '</div>' +
+    levelsPanel() +
     '<div class="panel stack tight"><h2>Send to Notion</h2><p class="small">Copy your practice to paste into Notion, or export a file to add every entry as a row in your Practice Log database.</p>' +
       '<button class="btn" data-act="practiceCopy">Copy for Notion</button><button class="btn ghost" data-act="practiceCsv">Export CSV for Notion</button></div>' +
     '<div class="stack tight">' + list.join("") + '</div>';
@@ -1597,6 +1718,9 @@ function vSkillsHow() {
     '<li><strong>This week</strong> shows the skill TheraHive is teaching now. It moves forward on its own every 7 days. Tap Change if you’re ahead or behind.</li>' +
     '<li><strong>Modules:</strong> tap a module to see all its skills by week. The steps, examples, and order follow the TheraHive course.</li>' +
     '<li><strong>Start with “Try it now.”</strong> Pick a length, tap Start, and do it. On a busy day, one minute is the whole practice, and it counts.</li>' +
+    '<li><strong>Understand it</strong> explains each skill for a beginner: what it is, why it works, and when to use it.</li>' +
+    '<li><strong>Your practice ladder</strong> has three levels: Start here, Everyday, and In the moment. You move up as you log a skill, and “Your next practice” changes each time. Low “Helpful?” ratings bring up tips; high ones suggest moving up.</li>' +
+    '<li><strong>Practice plan:</strong> each TheraHive week has a goal and a short checklist. Tick tasks off as you go. They stay on this phone.</li>' +
     '<li><strong>Finish and log</strong> saves how long you practiced, plus a line on what you noticed and how helpful it was.</li>' +
     '<li><strong>Worksheets:</strong> fill them out right here. They save as you type, stay private to this phone, and Send to Notion puts them in Notion.</li>' +
     '<li><strong>Flashcards:</strong> tap a card to flip it. There’s a deck for each module, plus Real life, which asks which skill fits a moment. Your time is tracked too.</li>' +
@@ -1629,8 +1753,11 @@ function savePractice() {
   var entry = { id: uid(), at: p.at || now(), who: ui.practiceWho || ME(), tag: "practice", kind: p.kind, skill: p.skill || (DBT_SKILLS[p.i] || {}).id, deck: p.deck,
     seconds: secs, cards: p.cards, short: short, noticed: noticed, helpful: ui.helpful, bring: bring, flag: false, updatedAt: now() };
   entry.text = practiceName(entry) + (secs ? " · " + fmtMin(secs) : "") + (short ? ": " + short : "") + (noticed ? "\nNoticed: " + noticed : "");
+  var before = entry.kind === "skill" && entry.skill && entry.who === ME() ? skillLevel(entry.skill) : null;
   S.log.push(entry); ui.pending = null;
-  save(); var w = document.querySelector(".sheetwrap"); if (w) w.remove(); tap(); render(); toast("Logged" + (secs ? " " + fmtMin(secs) : ""));
+  var msg = "Logged" + (secs ? " " + fmtMin(secs) : "");
+  if (before && !before.set) { var after = skillLevel(entry.skill); if (after.lvl > before.lvl) msg = "Level up: " + practiceName(entry) + " is now " + SKILL_LEVELS[after.lvl].name; }
+  save(); var w = document.querySelector(".sheetwrap"); if (w) w.remove(); tap(); render(); toast(msg);
 }
 function openPracticeDetail(id) {
   var x = find("log", id); if (!x) return;
@@ -1927,6 +2054,19 @@ var A = {
   openSkill: function (b) { if (ui.skillsTab === "cards") endCards(true); ui.skillsTab = "skills"; ui.patterns = false; ui.skill = +b.dataset.i; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
   skillBack: function () { goBack(); },
   mod: function (b) { ui.mod = b.dataset.m; render(); },
+  lvlUp: function (b) { setLvl(b.dataset.id, 1); },
+  lvlDown: function (b) { setLvl(b.dataset.id, -1); },
+  lvlAuto: function (b) { if (P.prefs.lvl) delete P.prefs.lvl[b.dataset.id]; saveP(); render(); toast("Your practice sets the level again"); },
+  weekTask: function (t) {
+    var k = t.dataset.k, n = t.dataset.n, p = DBT_WEEKS[k]; if (!p) return;
+    P.prefs.wk = P.prefs.wk || {}; var d = P.prefs.wk[k] = P.prefs.wk[k] || {};
+    if (t.checked) d[n] = now(); else delete d[n];
+    saveP();
+    document.querySelectorAll('[data-act="weekTask"][data-k="' + k + '"][data-n="' + n + '"]').forEach(function (x) { x.checked = t.checked; });
+    var c = p.tasks.filter(function (_, i) { return d[i]; }).length;
+    document.querySelectorAll('[data-wkc="' + k + '"]').forEach(function (x) { x.textContent = c + ' of ' + p.tasks.length + ' done'; });
+    if (t.checked && c === p.tasks.length) toast("Week plan done. Nice work.");
+  },
   patterns: function () { ui.skillsTab = "skills"; ui.skill = null; ui.patterns = true; if (ui.view !== "skills") setView("skills"); else { render(); window.scrollTo(0, 0); } },
   patternsBack: function () { goBack(); },
   setPron: function (b) { S.setup["pn" + b.dataset.n] = b.dataset.v; S.setup.updatedAt = now(); save(); render(); },

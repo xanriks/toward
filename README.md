@@ -9,6 +9,9 @@ It has five parts:
 - **Sessions:** notes from each therapy session, plus follow-ups with an owner.
 - **Us:** a two-minute attachment check-in for each partner, a history chart to see change over time, everyday moments from both sides, and small weekly moves.
 - **Skills** (far left, and where the app opens): a pocket DBT coach that follows the TheraHive course: Mindfulness, Distress Tolerance, Emotion Regulation, and Interpersonal Effectiveness, organized by week. "This week" shows what TheraHive is teaching now. Add the week 1 date (Skills, This week, Change) and it moves forward every 7 days; until then it shows a week 1 preview. Each skill has its steps, a timed "Try it now" practice, and a deck of flashcards per module. Every practice is logged with how long it took, what you noticed, and how helpful it was.
+  - **Understand it:** a beginner explanation of each skill: what it is, why it works, and when to use it. It's open while a skill is new and folds away once you've practiced it a few times.
+  - **Your practice ladder:** three levels per skill (Start here, Everyday, In the moment). You move up as you log that skill (Everyday after 3 practices, In the moment after 8), or move yourself up or back. "Your next practice" rotates through your level's list each time you log. Low "Helpful?" ratings open "If it's not working"; high ones suggest moving up. History shows every skill's level.
+  - **Practice plan:** each of the 22 TheraHive weeks has a goal and a short checklist, on This week and under each week in a module. Ticks stay on that phone.
 
 ## Install it on your phone
 
@@ -72,7 +75,7 @@ Upload changed files with **Add file**, then **Upload files**, and commit. GitHu
 
 ## Changing the app
 
-- **Words:** all scenarios, check-in statements, styles, log categories, skills, and flashcards live in `content.js`. Skills follow the TheraHive Pocket Guide and syllabus. When TheraHive changes, update `DBT_SKILLS` there.
+- **Words:** all scenarios, check-in statements, styles, log categories, skills, and flashcards live in `content.js`. Skills follow the TheraHive Pocket Guide and syllabus. When TheraHive changes, update `DBT_SKILLS` there. Beginner explanations, practice ladders and "If it's not working" tips are in `SKILL_LEARN`, the level names in `SKILL_LEVELS`, and the weekly practice plans in `DBT_WEEKS`. How many practices unlock each level is `LEVEL_AT` in `app.js`.
 - **Look:** base styles are in `styles.css`. App-feel styles (safe areas, translucent bars, press states) are in `native.css`.
 
 ## A note on the check-in
